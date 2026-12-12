@@ -62,6 +62,15 @@
         <img src={analog} alt="An analog flight seen in the goggles" />
         <figcaption class="small muted"><b>Analog FPV</b> · the goggles' own radio, all four antennas combined. Beta.</figcaption>
       </figure>
+    {:else}
+      <!-- placeholder until docs/images/analog.* exists -->
+      <figure class="shot">
+        <div class="placeholder" role="img" aria-label="Placeholder for an analog screenshot">
+          <span>Analog screenshot</span>
+          <span class="small">docs/images/analog.jpg · 4:3</span>
+        </div>
+        <figcaption class="small muted"><b>Analog FPV</b> · the goggles' own radio, all four antennas combined. Beta.</figcaption>
+      </figure>
     {/if}
   </div>
 </section>
@@ -145,6 +154,8 @@
   .shot { flex: 1 1 460px; min-width: 0; margin: 0; display: grid; gap: 10px; }
   .shot img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--r-sm); border: 1px solid var(--line); display: block; }
   .shot b { color: var(--ink); }
+  .placeholder { aspect-ratio: 4 / 3; border-radius: var(--r-sm); border: 1px dashed var(--line-strong); background: var(--surface-2);
+    display: grid; place-content: center; gap: 4px; text-align: center; color: var(--muted); font-weight: 650; }
   .block { padding-top: 56px; display: grid; gap: 20px; }
   .more { font-weight: 650; text-decoration: none; }
   .more:hover { text-decoration: underline; }
