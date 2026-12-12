@@ -104,7 +104,7 @@
   .title { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
   .tight { gap: 4px; }
   .ico { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--surface-2); color: var(--muted); flex: none; }
-  .on .ico { background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: var(--glow); }
+  .on .ico { background: var(--accent); color: var(--accent-ink); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .facts { display: flex; flex-wrap: wrap; gap: 10px 32px; padding: 12px 14px; background: var(--surface-2); border-radius: var(--r-sm); }
   .facts > div { display: grid; gap: 4px; }

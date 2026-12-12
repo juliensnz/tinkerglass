@@ -132,7 +132,7 @@
   .detail { display: flex; align-items: center; gap: 10px; min-height: 1lh; font-weight: 450; font-size: 13.5px; color: var(--muted); }
   .dtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .mini { display: block; flex: 1 0 60px; height: 5px; border-radius: 99px; background: var(--surface-2); overflow: hidden; max-width: 200px; }
-  .mini span { display: block; height: 100%; background: var(--accent) var(--grad); border-radius: inherit; transition: width 0.3s; }
+  .mini span { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width 0.3s; }
   .compact { grid-template-columns: 112px 1fr; gap: 24px; padding: 22px; max-width: none; }
   .compact .ring { width: 112px; }
   .compact .pct { font-size: 26px; }
@@ -144,7 +144,7 @@
   .slim .time { font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; padding: 1px 6px; margin: -1px -6px; border-radius: 6px; }
   .slim .bar-s { grid-column: 1 / -1; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
   .slim .why { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
-  .slim .bar-s span { display: block; height: 100%; background: var(--accent) var(--grad); transition: width 0.6s; }
+  .slim .bar-s span { display: block; height: 100%; background: var(--accent); transition: width 0.6s; }
   @media (max-width: 700px) {
     .working { grid-template-columns: 1fr; justify-items: center; gap: 22px; padding: 22px 18px; }
     .side { width: 100%; }

@@ -72,16 +72,15 @@
       <svg viewBox="66 132 380 248" width="46" height="30" aria-hidden="true"><defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent-2)"/></linearGradient></defs><circle cx="190" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40"/><circle cx="190" cy="256" r="38" fill="var(--accent)"/><circle cx="322" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40" opacity="0.45"/></svg>
       tinkerglass
     </a>
-    <!-- the app is the centrepiece: always in the middle, the same on every page; it is lit
-         while you are in it, and a green dot on its corner says the mods run (the dot is out of
-         the layout flow, so the header never changes size or moves) -->
-    <a class="app" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}>
-      <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
-      {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
-    </a>
+    <!-- the app sits last in the nav, the same on every page; a green dot on its corner says the
+         mods run (out of the layout flow, so the header never changes size) -->
     <nav class="row">
       <a href={resolve("/mods")} aria-current={here("/mods/")}>Mods</a>
       <a class="hide-xs" href={resolve("/about")} aria-current={here("/about/")}>About</a>
+      <a class="app" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}>
+        <Icon name={connection.connected ? "monitor" : "plug"} size={17} /> App
+        {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
+      </a>
     </nav>
   </div>
 </header>
@@ -150,26 +149,21 @@
   .fw strong { font-size: 16.5px; }
   .fw span { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 36px; }
   .top { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(10px) saturate(1.4); }
-  /* brand left, the app in the middle, the rest right: three columns, so nothing moves between pages */
-  .top-in { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding-block: 12px; }
-  .brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 760; font-size: 19px; color: var(--ink); text-decoration: none; letter-spacing: -0.02em; justify-self: start; }
-  nav { gap: 4px; justify-self: end; flex-wrap: nowrap; }
+  .top-in { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-block: 12px; }
+  .brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 760; font-size: 19px; color: var(--ink); text-decoration: none; letter-spacing: -0.02em; }
+  nav { gap: 4px; flex-wrap: nowrap; }
   nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
   nav a:hover { color: var(--ink); background: var(--accent-soft); }
   nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
-  .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
-    background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
-    transition: box-shadow 0.2s, transform 0.15s, filter 0.15s; }
-  .app:hover { filter: brightness(1.08) saturate(1.1); transform: translateY(-1px); }
-  .app:active { transform: translateY(0); }
-  /* on its page: a ring in the header's colour, then the accent */
-  .app[aria-current="page"] { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--accent), var(--glow); }
-  /* running: a bright green dot with a white rim on the pill's corner */
-  .app .dot { position: absolute; top: 3px; right: 3px; color: #3ee08a; width: 10px; height: 10px; outline: 2px solid rgb(255 255 255 / 0.9); }
+  nav .app { position: relative; display: inline-flex; align-items: center; gap: 7px; margin-left: 6px; padding: 8px 16px;
+    background: var(--accent); color: var(--accent-ink); font-weight: 650; }
+  nav .app:hover { background: var(--accent-hover); color: var(--accent-ink); }
+  nav .app[aria-current="page"] { background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+  /* running: a bright green dot with a white rim on the button's corner */
+  .app .dot { position: absolute; top: -3px; right: -3px; color: #3ee08a; width: 10px; height: 10px; outline: 2px solid rgb(255 255 255 / 0.9); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   main { min-height: 62vh; }
-  footer { border-top: 1px solid var(--line); margin-top: 56px; background: linear-gradient(180deg, var(--surface-2), var(--bg) 70%); position: relative; }
-  footer::before { content: ""; position: absolute; inset: -1px 0 auto; height: 2px; background: var(--grad); opacity: 0.7; }
+  footer { border-top: 1px solid var(--line); margin-top: 56px; background: var(--surface); }
   .foot { padding-block: 32px 36px; display: grid; gap: 24px; }
   .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 24px; }
   .col h3 { font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 650; margin-bottom: 10px; }
@@ -193,7 +187,7 @@
     .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
     .brand { font-size: 0; gap: 0; }
     nav a { padding-inline: 10px; }
-    .app { padding-inline: 18px; }
+    nav .app { padding-inline: 14px; }
   }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }
 </style>

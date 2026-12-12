@@ -1,8 +1,8 @@
 /* tinkerglass — one sheet, tokens first. System fonts: the site makes no third-party requests.
-   Teal is the accent (actions, focus, progress), as on the goggles; sky blue its partner in
-   gradients (--grad: primary buttons, the App pill, marks); amber warns, vermilion means
-   trouble, green means running. The dark scheme is the goggles' palette itself. Every text/background pair below is WCAG AA (4.5:1) in both schemes, white or
-   --accent-ink on either end of --grad included.
+   Teal is the accent (actions, focus, progress), as on the goggles, in flat colour; sky blue
+   (--accent-2) only in the brand mark; amber warns, vermilion means trouble, green means
+   running. The dark scheme is the goggles' palette itself. Every text/background pair below is
+   WCAG AA (4.5:1) in both schemes, --accent-ink on --accent included.
    lib/pwa.ts copies bg, accent, accent-ink, warn and warn-soft (a test keeps them equal). */
 :root {
   --bg: #eef6f6;
@@ -17,7 +17,6 @@
   --accent-ink: #ffffff;
   --accent-soft: #d6f0ec;
   --accent-hover: #075c52;
-  --grad: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
   --ok: #1a7a3a;
   --ok-soft: #dcf5e3;
   --warn: #8a5300;
@@ -26,10 +25,6 @@
   --bad-soft: #fde9e2;
   --shadow: 0 1px 2px rgb(6 50 52 / 0.06), 0 6px 20px rgb(6 50 52 / 0.07);
   --shadow-lg: 0 2px 6px rgb(6 50 52 / 0.08), 0 20px 50px rgb(6 50 52 / 0.16);
-  --glow: 0 6px 22px rgb(10 114 102 / 0.32);
-  --hero-glow: rgb(10 114 102 / 0.16);
-  --hero-glow-2: rgb(11 100 160 / 0.12);
-  --grid: rgb(10 114 102 / 0.10);
   --f-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --f-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --r: 14px;
@@ -51,7 +46,6 @@
     --accent-ink: #062320;
     --accent-soft: #17353a;
     --accent-hover: #8fe6da;
-    --grad: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
     --ok: #86e08f;
     --ok-soft: #14301f;
     --warn: #f2b74f;
@@ -60,10 +54,6 @@
     --bad-soft: #3a1f1c;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.35);
     --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.5), 0 20px 50px rgb(0 0 0 / 0.55);
-    --glow: 0 6px 24px rgb(95 212 196 / 0.30);
-    --hero-glow: rgb(95 212 196 / 0.20);
-    --hero-glow-2: rgb(90 180 240 / 0.14);
-    --grid: rgb(95 212 196 / 0.09);
     color-scheme: dark;
   }
 }
@@ -94,12 +84,7 @@ code { overflow-wrap: anywhere; }
 .between { justify-content: space-between; }
 .muted { color: var(--muted); }
 .small { font-size: 13.5px; }
-.eyebrow { font: 700 12px/1.2 var(--f-ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent);
-  display: inline-flex; align-items: center; gap: 10px; }
-.eyebrow::before { content: ""; width: 22px; height: 2px; border-radius: 2px; background: var(--grad); }
-/* large headline words in the accent gradient (3:1 is enough for text this size; both ends pass 4.5:1 anyway) */
-.grad-text { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-@supports not (background-clip: text) { .grad-text { color: var(--accent); } }
+.eyebrow { font: 650 13px/1.2 var(--f-ui); color: var(--accent); }
 
 .card {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 22px;
@@ -117,11 +102,8 @@ button:hover:not(:disabled), .btn:hover { border-color: var(--accent); color: va
 button:active:not(:disabled), .btn:active { transform: translateY(1px); }
 button:disabled { opacity: 0.5; cursor: default; }
 button svg, .btn svg { flex: none; }
-.primary { background: var(--accent) var(--grad); color: var(--accent-ink); border-color: transparent;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.18), var(--glow); }
-.primary:hover:not(:disabled), .btn.primary:hover { color: var(--accent-ink); border-color: transparent; filter: brightness(1.08) saturate(1.1);
-  transform: translateY(-1px); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.18), 0 10px 28px color-mix(in srgb, var(--accent) 45%, transparent); }
-.primary:active:not(:disabled), .btn.primary:active { transform: translateY(0); filter: brightness(0.97); }
+.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.primary:hover:not(:disabled), .btn.primary:hover { background: var(--accent-hover); color: var(--accent-ink); border-color: transparent; }
 .big { font-size: 16px; padding: 15px 24px; min-height: 52px; border-radius: 12px; }
 .danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 .danger:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); }
@@ -175,7 +157,7 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent); co
   background: var(--line-strong); position: relative; cursor: pointer; transition: background-color 0.2s; }
 .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); transition: transform 0.2s; }
-.switch input:checked { background: var(--accent) var(--grad); box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+.switch input:checked { background: var(--accent); }
 .switch input:checked::after { transform: translateX(18px); }
 .switch input:disabled { opacity: 0.5; cursor: default; }
 
