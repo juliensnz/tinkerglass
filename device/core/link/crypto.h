@@ -7,6 +7,9 @@
 
 void link_hmac_sha256(const uint8_t *key, size_t keylen, const uint8_t *msg, size_t msglen, uint8_t out[32]);
 
+/* PBKDF2-HMAC-SHA256, the first 32 bytes */
+void link_pbkdf2(const char *password, const uint8_t *salt, size_t saltlen, int rounds, uint8_t out[32]);
+
 void link_chacha20_xor(const uint8_t key[32], const uint8_t nonce[12], uint32_t counter, const uint8_t *in, uint8_t *out, size_t len);
 void link_poly1305(const uint8_t key[32], const uint8_t *msg, size_t len, uint8_t tag[16]);
 
