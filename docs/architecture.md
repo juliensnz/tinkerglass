@@ -688,7 +688,10 @@ its stream, where they are produced and used.
   (`limits.link_pair_rounds`), so that trying every code against a recorded pairing takes 2^40 times that work. It works once and ends after `limits.link_pair_tries` wrong proofs, or when
   the page closes. The phone proves the code, gives its name, and gets an id and a random 256-bit key of its own
   (`state/link.keys`, mode 0600, at most `limits.link_keys_max`). "Forget all phones" removes them and cuts
-  off their connections; an uninstall removes them with `state`.
+  off their connections. The page also says how to get onto the link that is up (its state file, `netstate.c`):
+  the hotspot's name and password, or the joined network's name and the goggles' address, never that
+  network's password. Without a link there is no code, and the page says to switch Network on; it follows the
+  link while it is open. An uninstall removes the paired phones with `state`.
 - **On the wire**: mutual proof of the key (HMAC-SHA256 over both nonces), then ChaCha20-Poly1305 records
   that carry the usual frames. The exact bytes are at the top of
   [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto). The hotspot's default password

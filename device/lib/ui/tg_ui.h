@@ -153,6 +153,11 @@ typedef struct {
     uint32_t dot;
 } tg_ui_line;
 
+/* A page with something to type elsewhere: `big` in the largest letters, then each line's label over its
+ * value, which is broken over several lines where needed and never cut ("" for a label that says it all). `text` (or NULL) says what it is
+ * for, `hint` is the foot's, e.g. "BACK  cancel". The values stay out of the state file host tools read. */
+void tg_ui_copy_page(tg_ui *ui, const char *title, const char *text, const char *big, const tg_ui_line *lines, int n, const char *hint);
+
 typedef struct {
     const char *title;
     const char *note;     /* transient result, e.g. "Applied" */

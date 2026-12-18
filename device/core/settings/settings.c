@@ -11,6 +11,8 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "netstate.h"
+#include "pairing.h"
 #include "tg_request.h"
 #include "tg_status.h"
 #include "tg_ui.h"
@@ -686,7 +688,7 @@ static void change(field_t *f, int dir) {
 }
 
 /* ACT_STOP_ONLY: Turn off stopped the mods but could not keep them off at power-on */
-enum { ACT_NONE = -1, ACT_REBOOT, ACT_POWER_OFF, ACT_STOP, ACT_OFF, ACT_STOP_ONLY };
+enum { ACT_NONE = -1, ACT_REBOOT, ACT_POWER_OFF, ACT_STOP, ACT_OFF, ACT_STOP_ONLY, ACT_PAIR, ACT_FORGET };
 
 static int request(const char *dir, const char *file, const char *what) {
     char p[TGC_PATH_MAX];
@@ -889,6 +891,9 @@ static const struct { int action, icon, danger; const char *label, *question, *c
     { ACT_NONE, TG_ICON_NONE, 0, "TINKERGLASS", NULL, NULL, NULL },
     { ACT_STOP, TG_ICON_DISABLE, 0, "Stop until reboot", "Stop tinkerglass?", "The mods stop now and start again after the next reboot. Settings stay.", "Stop" },
     { ACT_OFF, TG_ICON_UNINSTALL, 1, "Turn off permanently", "Turn off tinkerglass?", "It stays off after reboots, until you turn it on from the PC.", "Turn off" },
+    { ACT_NONE, TG_ICON_NONE, 0, "PHONES", NULL, NULL, NULL },
+    { ACT_PAIR, TG_ICON_CAST, 0, "Pair a phone", NULL, NULL, NULL },
+    { ACT_FORGET, TG_ICON_PERSON, 1, "Forget all phones", "Forget all phones?", "Each phone has to pair again to change settings over Wi-Fi.", "Forget" },
 };
 
 /* What a page row is, for its keys */
@@ -1310,7 +1315,7 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
         for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++)
             add(f, (tg_ui_item){ .label = actions[i].label,
                                  .kind = actions[i].action == ACT_NONE ? TG_ITEM_HEADER : TG_ITEM_ACTION,
-                                 .icon = actions[i].icon, .danger = actions[i].action != ACT_NONE });
+                                 .icon = actions[i].icon, .danger = actions[i].action != ACT_NONE && actions[i].action != ACT_PAIR });
         break;
     case TAB_INFO:
         build_info(f);
@@ -1444,8 +1449,14 @@ static int home_key(console_t *c, const frame_t *f, int key) {
 static int system_key(tg_ui *ui, console_t *c, int i) {
     if (actions[i].action == ACT_NONE) return 0;
     int action = actions[i].action;
+    if (action == ACT_PAIR) return pair_phone_page(ui, c);
     int a = tg_ui_dialog(ui, actions[i].question, actions[i].consequence, actions[i].ok, "Cancel", actions[i].danger);
     if (a != 1) return a < 0;
+    if (action == ACT_FORGET) {
+        c->failed = pair_forget_all() < 0;
+        c->note = c->failed ? "Not forgotten" : "Phones forgotten";
+        return 0;
+    }
     if (action == ACT_REBOOT || action == ACT_POWER_OFF) {
         int off = action == ACT_POWER_OFF;
         if (tgc_power_request(off) == 0) c->action = action;
