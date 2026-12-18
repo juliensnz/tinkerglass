@@ -73,6 +73,12 @@ const SETTINGS = [
   "live\tdemo\tvolume",
   "bool\tdemo\tfast\t0\tFast",
   "string\tdemo\tname\tgoggles\tName",
+  "string\tdemo\tpin\t\tPin",
+  "live\tdemo\tpin",
+  "secret\tdemo\tpin",
+  "when\tdemo\tpin\tcolour\tteal|ink",
+  "when\tdemo\tpin\tfast\t1",
+  `help\tdemo\tpin\tAsked for at the door. ${"é".repeat(300)}`,
   "mod\tquick\tQuick",
   "bool\tquick\ton\t1\tOn",
 ];
@@ -318,7 +324,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     const l = await connect(r);
     await l.hello(Role.WEB_APP, "test", 4000);
     const config = async (mod?: string) => Object.fromEntries((await l.getConfig(mod)).mods.map((m) => [m.mod, settings(m.values)]));
-    assert.deepEqual(await config("demo"), { demo: { colour: "amber", volume: "100", fast: "0", name: "goggles" } });
+    assert.deepEqual(await config("demo"), { demo: { colour: "amber", volume: "100", fast: "0", name: "goggles", pin: "" } });
     assert.deepEqual(Object.keys(await config()), ["demo", "quick"], "every mod with settings");
     // live keys: no reload; a bad choice and an out-of-range number are corrected
     let set = await l.setConfig("demo", { colour: "purple", volume: "500" }, true);
@@ -338,8 +344,13 @@ describe("core.link", { timeout: 60_000 }, () => {
     const schema = await l.getSchema("demo");
     assert.equal(schema.name, "Demo");
     assert.deepEqual(schema.fields.map((f) => [f.key, f.type, f.defaultValue, f.live]),
-      [["colour", "enum", "teal", true], ["volume", "int", "100", true], ["fast", "bool", "0", false], ["name", "string", "goggles", false]]);
+      [["colour", "enum", "teal", true], ["volume", "int", "100", true], ["fast", "bool", "0", false], ["name", "string", "goggles", false], ["pin", "string", "", true]]);
     assert.deepEqual(schema.fields[0].options, ["teal", "amber", "ink"]);
+    const pin = schema.fields.find((f) => f.key === "pin")!;
+    assert.deepEqual([pin.live, pin.secret, pin.when], [true, true, [{ key: "colour", values: "teal|ink" }, { key: "fast", values: "1" }]]);
+    assert.match(pin.help, /^Asked for at the door\. é+$/, "cut between two characters");
+    assert.ok(pin.help.length > 200);
+    assert.ok(schema.fields.every((f) => f === pin || (!f.secret && !f.help && !f.when.length)));
     assert.deepEqual([schema.fields[1].min, schema.fields[1].max, schema.fields[1].step, schema.fields[1].unit], [10, 200, 10, "%"]);
     await assert.rejects(l.getSchema("ghost"), (e: LinkError) => e.code === Code.NOT_FOUND);
     await l.close();
@@ -626,7 +637,7 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     symlinkSync("v1-test", current);
     const broken = await g.status();
     assert.ok(broken && !broken.installed && broken.index_error, "a broken install is not \"nothing installed\"");
-    assert.deepEqual(settings((await l.getConfig("demo")).mods[0].values), { colour: "teal", volume: "100", fast: "0", name: "goggles" });
+    assert.deepEqual(settings((await l.getConfig("demo")).mods[0].values), { colour: "teal", volume: "100", fast: "0", name: "goggles", pin: "" });
     assert.deepEqual((await l.status()).apps.map((a) => a.entry), ["demo.app", "quick.app", "core.settings.app"]);
     // bytes as they are both ways (CR, LF, NUL, 0x1a): a socket carries frames, not text
     const bin = Uint8Array.from({ length: FILE_CHUNK + 333 }, (_, i) => [0x0d, 0x0a, 0x00, 0x1a, 0xff][i % 5] ^ (i >> 8 & 0xff));

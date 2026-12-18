@@ -472,7 +472,7 @@ the tags fetched and fails without them, locally it skips with a note.
 | `status` | the build, the apps, and tgd's own status (`TgdStatus`, with the session's mode and health in `session.info`): core.link links tgd's `state.c` and fills it with the same function `tgd status` prints as text. Typed throughout: `run/session` and the loader's `run/health` as `SessionInfo` and `LoaderHealth`, a mod's kind and the session's mode as enums; text where it is meant for people (the last boot and crash) or is another program's word (init's state of the stock UI) |
 | `get_config` / `set_config` | a mod's settings, through the one writer (below); with `apply`, a change that is not live reloads the UI |
 | `read_file` / `write_file` | any file the session may read; writes anywhere but `/system` and `/vendor`, whole files only (next to it, renamed at the end) — nothing is restricted beyond what prevents an accident: ADB is root anyway |
-| `get_schema` | one mod's settings as the schema has them (type, label, choices, range, default, live): enough to show them without its `mod.json` (eyepiece-pc does) |
+| `get_schema` | one mod's settings as the schema has them (type, label, choices, range, default, live, help, whether it is a password, and when it is shown): enough to show them without its `mod.json` (eyepiece-pc does) |
 | `disk_usage` | the mounted block devices and their space |
 | `reload` | a fresh UI with the mods (`run/reload.req`) |
 | `launch` | an app, as a tap in the menu starts it (below) |

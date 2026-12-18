@@ -444,6 +444,29 @@ static int nth(const char *s, int i, char *out, size_t n) {
     return 1;
 }
 
+/* src into out, cut between characters: a protobuf string must stay valid UTF-8 */
+static void copy_text(char *out, size_t n, const char *src) {
+    size_t l = strlen(src);
+    if (l >= n) for (l = n - 1; l && ((unsigned char)src[l] & 0xc0) == 0x80;) l--;
+    memcpy(out, src, l);
+    out[l] = 0;
+}
+
+static void add_mark(void *ctx, const char *mark, const char *key, const char *a, const char *b) {
+    tinkerglass_control_v1_ModSchema *m = ctx;
+    for (pb_size_t i = 0; i < m->fields_count; i++) {
+        tinkerglass_control_v1_Field *x = &m->fields[i];
+        if (strcmp(x->key, key)) continue;
+        if (!strcmp(mark, "help")) copy_text(x->help, sizeof x->help, a);
+        else if (x->when_count < sizeof x->when / sizeof x->when[0]) {
+            tinkerglass_control_v1_When *w = &x->when[x->when_count++];
+            snprintf(w->key, sizeof w->key, "%s", a);
+            copy_text(w->values, sizeof w->values, b);
+        }
+        return;
+    }
+}
+
 static void do_get_schema(const tinkerglass_control_v1_GetSchema *q, response *r) {
     static __thread tgc_cfg_field f[16];
     int n = tgc_valid_token(q->mod, sizeof q->mod - 1) ? tgc_cfg_fields(q->mod, f, 16) : -1;
@@ -462,6 +485,7 @@ static void do_get_schema(const tinkerglass_control_v1_GetSchema *q, response *r
         snprintf(x->label, sizeof x->label, "%s", f[i].label);
         snprintf(x->default_value, sizeof x->default_value, "%s", f[i].def);
         x->live = f[i].live;
+        x->secret = f[i].secret;
         char v[64];
         if (!strcmp(f[i].type, "enum")) {
             for (int k = 0; x->options_count < sizeof x->options / sizeof x->options[0] && nth(f[i].opts, k, v, sizeof v); k++)
@@ -473,6 +497,10 @@ static void do_get_schema(const tinkerglass_control_v1_GetSchema *q, response *r
             if (nth(f[i].opts, 3, v, sizeof v)) snprintf(x->unit, sizeof x->unit, "%s", v);
         }
     }
+    tgc_cfg_marks(q->mod, add_mark, m);
+    size_t size = 0;                     /* without its help texts rather than no answer at all */
+    if (!pb_get_encoded_size(&size, tinkerglass_control_v1_ModSchema_fields, m) || size > PAYLOAD_MAX - 512)
+        for (pb_size_t i = 0; i < m->fields_count; i++) m->fields[i].help[0] = 0;
 }
 
 /* The session reloads its UI (run/reload.req); -1 with ESRCH when none runs (--socket). */

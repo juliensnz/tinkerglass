@@ -338,6 +338,16 @@ message Field {
   int32 step = 8;
   string unit = 9;
   bool live = 10;                   // the mod applies a change itself (no UI reload)
+  string help = 11;                 // what the setting does, in a sentence or two; "" without one
+  bool secret = 12;                 // a password: show it as one, or only as set or not set
+  repeated When when = 13;          // show the setting only while all of these hold
+}
+
+// Another setting of the same mod, and the values (as stored, see Setting) it must hold one of. A
+// hidden setting keeps its value.
+message When {
+  string key = 1;
+  string values = 2;                // "a|b|c"; no value has a "|"
 }
 
 // Reload the goggles' UI with the mods (what a changed setting that is not live needs).

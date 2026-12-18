@@ -539,11 +539,18 @@ static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char
             cfg_copy(f.def, sizeof f.def, t[3], strlen(t[3]));
             cfg_copy(f.label, sizeof f.label, t[4], strlen(t[4]));
             if (nf >= 6) cfg_copy(f.opts, sizeof f.opts, t[5], strlen(t[5]));
-            /* its live mark, if any, is the next line: "live\t<mod>\t<key>" */
-            char want[160];
-            snprintf(want, sizeof want, "live\t%s\t%s", t[1], f.key);
-            size_t wl = strlen(want);
-            if (next && !strncmp(next, want, wl) && (next[wl] == '\n' || next[wl] == 0)) f.live = 1;
+            /* its marks follow, one per line: "<mark>\t<mod>\t<key>[\t…]" */
+            char own[160];
+            size_t ol = (size_t)snprintf(own, sizeof own, "\t%s\t%s", t[1], f.key);
+            for (char *m = next; m && *m;) {
+                size_t k = strcspn(m, "\t\n");
+                if (strncmp(m + k, own, ol) || !strchr("\t\n", m[k + ol])) break;
+                if (k == 4 && !strncmp(m, "live", 4)) f.live = 1;
+                else if (k == 6 && !strncmp(m, "secret", 6)) f.secret = 1;
+                else if (!(k == 4 && (!strncmp(m, "when", 4) || !strncmp(m, "help", 4)))) break;
+                m = strchr(m, '\n');
+                if (m) m++;
+            }
             r = fn(&f, t[1], ctx);
         }
         line = next;
@@ -564,6 +571,21 @@ int tgc_cfg_fields(const char *mod, tgc_cfg_field *out, int max) {
     struct cfg_list l = { out, max, 0 };
     if (cfg_each(mod, cfg_list_fn, &l) < 0) return -1;
     return l.n;
+}
+
+int tgc_cfg_marks(const char *mod, void (*fn)(void *, const char *, const char *, const char *, const char *), void *ctx) {
+    char *buf = malloc(65536), *save = NULL;
+    if (!buf) return -1;
+    if (cfg_schema(buf, 65536) < 0) { free(buf); return -1; }
+    for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *t[5] = { 0 };
+        for (int i = 0; i < 5 && line; i++) t[i] = strsep(&line, "\t");
+        if (!t[1] || !t[2] || !t[3] || strcmp(t[1], mod)) continue;
+        if (!strcmp(t[0], "help")) fn(ctx, "help", t[2], t[3], NULL);
+        else if (!strcmp(t[0], "when") && t[4]) fn(ctx, "when", t[2], t[3], t[4]);
+    }
+    free(buf);
+    return 0;
 }
 
 struct cfg_find { const char *key; tgc_cfg_field *f; };

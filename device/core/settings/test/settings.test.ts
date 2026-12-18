@@ -103,7 +103,8 @@ test("schema lines come from mod.json config (strings too: read-only on the gogg
   assert.equal(settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
     "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
-    "live\tbackground\tpicture\n");
+    "live\tbackground\tpicture\n" +
+    "help\tbackground\tpicture\tShows at once. My picture: the one you upload in the app (DJI's while there is none).\n");
   assert.equal(settingsText([{ manifest: background, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
     "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +

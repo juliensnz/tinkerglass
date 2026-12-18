@@ -73,3 +73,7 @@ tinkerglass.control.v1.ShellOpen.command max_size:256
 tinkerglass.control.v1.ShellOpen.term max_size:32
 tinkerglass.control.v1.ShellInput.data max_size:4096
 tinkerglass.control.v1.ShellData.data max_size:8192
+tinkerglass.control.v1.Field.help max_size:512
+tinkerglass.control.v1.Field.when max_count:4
+tinkerglass.control.v1.When.key max_size:40
+tinkerglass.control.v1.When.values max_size:256

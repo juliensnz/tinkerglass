@@ -51,6 +51,7 @@ test("the settings app gets the picture choice", () => {
     "mod\tbackground\tBackground",
     "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture",
     "live\tbackground\tpicture",
+    "help\tbackground\tpicture\tShows at once. My picture: the one you upload in the app (DJI's while there is none).",
   ].join("\n") + "\n");
 });
 

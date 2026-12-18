@@ -4,6 +4,13 @@ What each tinkerglass release changes, and what it adds to the mod SDK and the c
 mod can require them in its manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)).
 Newest first.
 
+## Unreleased
+
+### Core modules
+
+- core.link 1.2.0: `get_schema` also tells a setting's help text, whether it is a password, and when it is
+  shown (`help`, `secret` and `when` of mod.json).
+
 ## 0.4.0 - 2026-12-14
 
 ### Added

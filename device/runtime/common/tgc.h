@@ -89,7 +89,7 @@ int tgc_valid_token(const char *s, size_t max);  /* [A-Za-z0-9._+-] */
  * One implementation for every reader and writer: the loader's cfg_get, the settings app,
  * core.link and `tgd config`. The schema is the installed version's settings file (from each
  * mod.json's config: "<type>\t<mod>\t<key>\t<default>\t<label>[\t<options>]", a field's
- * "live\t<mod>\t<key>" right after it); the values live in config/<mod>.conf as key=value lines,
+ * marks on the lines right after it: live, secret, when and help); the values live in config/<mod>.conf as key=value lines,
  * only those set. A value is checked against its field: an unknown enum option, or a bool or
  * number that is not one, becomes the default; numbers are clamped to their range. */
 #define TGC_CFG_KEY 40
@@ -100,12 +100,16 @@ typedef struct {
     char def[TGC_CFG_VALUE];
     char label[64];
     char opts[512];                      /* enum: "a|b|c"; int: "min|max|step[|unit]" */
-    int live;
+    int live, secret;
 } tgc_cfg_field;
 
 /* The fields of one mod (of every mod with NULL), in schema order; how many (at most max), -1
  * without a schema. */
 int tgc_cfg_fields(const char *mod, tgc_cfg_field *out, int max);
+/* The marks of one mod's fields that tgc_cfg_field leaves out, in schema order: fn(ctx, "help", key,
+ * text, NULL) and fn(ctx, "when", key, other key, "a|b|c"). 0, or -1 without a schema. */
+int tgc_cfg_marks(const char *mod, void (*fn)(void *ctx, const char *mark, const char *key, const char *a, const char *b),
+                  void *ctx);
 /* One field; 1 found, 0 not. */
 int tgc_cfg_field_get(const char *mod, const char *key, tgc_cfg_field *f);
 /* The checked form of value v; returns 1 if it was replaced by the default. */

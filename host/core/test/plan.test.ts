@@ -212,6 +212,15 @@ test("a mod has no more settings than its page on the goggles holds: 32, of whic
   assert.throws(() => many(0, 7), /config: 7 string settings; a mod's page on the goggles shows 6/);
 });
 
+test("the settings file carries a field's marks after it, its help on one line", () => {
+  const base = { schema: 2, id: "xy", name: "x", version: "1", summary: "s", build: { preload: { src: ["a.c"] } } };
+  const m = validateManifest({ ...base, config: {
+    on: { type: "bool", label: "On", default: true },
+    pw: { type: "string", label: "P", default: "", live: true, secret: true, when: { on: true }, help: "One\n\ttwo" },
+  } });
+  assert.match(settingsText([{ manifest: m, files: [] }]), /\nstring\t\S+\tpw\t\tP\nlive\t\S+\tpw\nsecret\t\S+\tpw\nwhen\t\S+\tpw\ton\t1\nhelp\t\S+\tpw\tOne  two\n$/);
+});
+
 test("secret settings: only on a string, true or false", () => {
   const base = { schema: 2, id: "xy", name: "x", version: "1", summary: "s", build: { preload: { src: ["a.c"] } } };
   const m = validateManifest({ ...base, config: { pw: { type: "string", label: "Password", default: "", secret: true } } });

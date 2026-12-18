@@ -142,6 +142,7 @@ export function menuText(mods: BundleMod[]): string {
  *                           while that setting holds one of the values (bool as 1|0)
  *   string <id> <key> <default> <label>   read-only on the goggles (no keyboard there): set in the web app
  *   secret <id> <key>      after its string: a password, shown only as set or not
+ *   help  <id> <key> <text>   after its field: for the link's clients (the goggles show none)
  * Readers skip
  * lines they don't know, so a new line kind needs no new version.
  */
@@ -178,6 +179,7 @@ export function settingsText(mods: BundleMod[]): string {
       if (f.secret) lines.push(["secret", id, k].join("\t"));
       for (const [ref, want] of Object.entries(f.when ?? {}))
         lines.push(["when", id, k, ref, [want].flat().map((v) => typeof v === "boolean" ? (v ? "1" : "0") : String(v)).join("|")].join("\t"));
+      if (f.help) lines.push(["help", id, k, clean(f.help)].join("\t"));
     }
   }
   return lines.join("\n") + "\n";
