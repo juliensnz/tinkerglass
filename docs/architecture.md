@@ -692,6 +692,15 @@ its stream, where they are produced and used.
   the hotspot's name and password, or the joined network's name and the goggles' address, never that
   network's password. Without a link there is no code, and the page says to switch Network on; it follows the
   link while it is open. An uninstall removes the paired phones with `state`.
+- **Finding the goggles** (`mdns.c`, Bonjour: RFC 6762 and 6763): while the listener is open, and on its interface
+  and address only, core.link announces the service `_tinkerglass._tcp` in `local.`, port `limits.link_net_port`,
+  so a phone need not know the address, which on a joined network comes from DHCP. The instance is `tinkerglass`
+  and the first 4 characters of the goggles' id, the host `tinkerglass-<those>.local`, the TXT record `txtvers=1` and
+  `id=<16 hex characters>`; a name that is taken gets a number (`tinkerglass ab12 (2)`, `tinkerglass-ab12-2`), so a
+  phone tells goggles apart by `id`. The id is random, made once, kept in `state/link.id`, and neither a serial nor a
+  pairing id. Anyone on the network can read or forge all of this: it is a hint, the handshake is the proof.
+  Goodbyes are sent when the listener closes. It runs on the listener's thread; when it cannot start (port 5353
+  taken, no multicast) it says so once and phones need the address from the pairing page.
 - **On the wire**: mutual proof of the key (HMAC-SHA256 over both nonces), then ChaCha20-Poly1305 records
   that carry the usual frames. The exact bytes are at the top of
   [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto). The hotspot's default password

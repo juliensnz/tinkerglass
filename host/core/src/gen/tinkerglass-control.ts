@@ -42,6 +42,9 @@ import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
  *           "tgl1-s2c" from the server, the nonce 4 zero bytes | u64 count of the records sent before
  *           in that direction, and the 4 bytes of n as the associated data
  *
+ * The goggles announce that port with Bonjour as `_tinkerglass._tcp` in local., TXT txtvers=1 and
+ * id=<16 hex characters, the same for as long as the goggles keep their data>: a hint, not authenticated.
+ *
  * The records carry a stream: a frame may span records, a record may hold several. To pair, `id` is
  * 8 zero bytes and the key PBKDF2-HMAC-SHA256(code, salt nc | ns, 100000 rounds, 32 bytes), where
  * `code` is the 8 characters the goggles show (upper case, no dash). The client's only record is its name (UTF-8, 1 to 40 bytes), the
