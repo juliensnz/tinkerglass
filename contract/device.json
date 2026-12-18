@@ -286,7 +286,8 @@
     "frame_max": 8388608
   },
   "screencast_net": {
-    "$comment": "Screen Cast's network listeners: defaults (also shown in mod.json), deadlines and resource limits. One client casts; other slots return a busy response. listen_backlog: connections waiting to be accepted, so a burst is not dropped while the bridge is busy. Only a casting PC or a matching discovery request resets idle_s. log_lines_per_min: the bridge log lines (all its processes together) that reach /data in a minute, so a connection rate is not a flash write rate (I7).",
+    "$comment": "Screen Cast's network listeners: defaults (also shown in mod.json), deadlines and resource limits. One client casts; other slots return a busy response. listen_backlog: connections waiting to be accepted, so a burst is not dropped while the bridge is busy. Only a casting PC or a matching discovery request resets idle_s. log_lines_per_min: the bridge log lines (all its processes together) that reach /data in a minute, so a connection rate is not a flash write rate (I7). entry: its menu entry, the only one a phone may start with arguments (core.link).",
+    "entry": "screencast.0",
     "port": 47800,
     "discovery_port": 47801,
     "hello_s": 5,
