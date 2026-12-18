@@ -367,24 +367,31 @@ static void no_settings(response *r, const char *mod) {
     else set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s has no settings in the installed version", mod);
 }
 
-static int fill_mod(tinkerglass_control_v1_ModConfig *mc, const char *mod) {
+/* A setting's value for this client: a password stays on the goggles when it asks over the network. */
+static void fill_setting(const iface *f, const char *mod, const tgc_cfg_field *x, tinkerglass_control_v1_Setting *s) {
+    snprintf(s->key, sizeof s->key, "%s", x->key);
+    if (tgc_cfg_get(mod, x->key, s->value, sizeof s->value) < 0) s->value[0] = 0;
+    if (!f->net || !x->secret || !s->value[0]) return;
+    memset(s->value, 0, sizeof s->value);
+    s->hidden = true;
+}
+
+static int fill_mod(const iface *f_, tinkerglass_control_v1_ModConfig *mc, const char *mod) {
     static __thread tgc_cfg_field f[32];
     int n = tgc_cfg_fields(mod, f, 32);
     if (n <= 0) return n;
     snprintf(mc->mod, sizeof mc->mod, "%s", mod);
     for (int i = 0; i < n && mc->values_count < sizeof mc->values / sizeof mc->values[0]; i++) {
-        tinkerglass_control_v1_Setting *s = &mc->values[mc->values_count++];
-        snprintf(s->key, sizeof s->key, "%s", f[i].key);
-        if (tgc_cfg_get(mod, f[i].key, s->value, sizeof s->value) < 0) s->value[0] = 0;
+        fill_setting(f_, mod, &f[i], &mc->values[mc->values_count++]);
     }
     return n;
 }
 
-static void do_get_config(const tinkerglass_control_v1_GetConfig *q, response *r) {
+static void do_get_config(const iface *f, const tinkerglass_control_v1_GetConfig *q, response *r) {
     r->which_body = tinkerglass_control_v1_Response_config_tag;
     tinkerglass_control_v1_Config *c = &r->body.config;
     if (q->mod[0]) {
-        if (fill_mod(&c->mods[0], q->mod) <= 0) {
+        if (fill_mod(f, &c->mods[0], q->mod) <= 0) {
             r->which_body = 0;
             no_settings(r, q->mod);
             return;
@@ -397,7 +404,7 @@ static void do_get_config(const tinkerglass_control_v1_GetConfig *q, response *r
     char *save = NULL;
     for (char *m = strtok_r(mods, "\n", &save); m; m = strtok_r(NULL, "\n", &save)) {
         if (c->mods_count >= sizeof c->mods / sizeof c->mods[0]) break;
-        if (fill_mod(&c->mods[c->mods_count], m) > 0) c->mods_count++;
+        if (fill_mod(f, &c->mods[c->mods_count], m) > 0) c->mods_count++;
     }
 }
 
@@ -441,7 +448,7 @@ static int request_reload(void) {
     return tgc_write_str(p, "link\n");
 }
 
-static void do_set_config(const tinkerglass_control_v1_SetConfig *q, response *r) {
+static void do_set_config(const iface *f, const tinkerglass_control_v1_SetConfig *q, response *r) {
     if (!tgc_valid_token(q->mod, sizeof q->mod - 1) || !q->values_count) {
         set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "SetConfig needs a mod and at least one setting");
         return;
@@ -460,8 +467,9 @@ static void do_set_config(const tinkerglass_control_v1_SetConfig *q, response *r
     tinkerglass_control_v1_ConfigSet *cs = &r->body.config_set;
     for (pb_size_t i = 0; i < n; i++) {
         tinkerglass_control_v1_Setting *s = &cs->values[cs->values_count++];
-        snprintf(s->key, sizeof s->key, "%s", keys[i]);
-        if (tgc_cfg_get(q->mod, keys[i], s->value, sizeof s->value) < 0) s->value[0] = 0;
+        tgc_cfg_field x;
+        if (tgc_cfg_field_get(q->mod, keys[i], &x)) fill_setting(f, q->mod, &x, s);
+        else snprintf(s->key, sizeof s->key, "%s", keys[i]);
     }
     cs->reload_needed = reload;
     if (reload && q->apply) cs->reloading = request_reload() == 0;
@@ -675,16 +683,34 @@ static void do_disk_usage(response *r) {
     fclose(f);
 }
 
+/* What a phone may ask: a new request is refused over the network until it is listed here. */
+static int net_allows(pb_size_t request) {
+    switch (request) {
+    case tinkerglass_control_v1_Request_launch_tag:
+    case tinkerglass_control_v1_Request_status_tag:
+    case tinkerglass_control_v1_Request_get_config_tag:
+    case tinkerglass_control_v1_Request_set_config_tag:
+    case tinkerglass_control_v1_Request_get_manifest_tag:
+    case tinkerglass_control_v1_Request_reload_tag:
+    case tinkerglass_control_v1_Request_power_tag: return 1;
+    default: return 0;
+    }
+}
+
 /* 1: answered later, by the request's own thread (ShellExec) */
 int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *r) {
     r->id = q->id;
+    if (f->net && !net_allows(q->which_body)) {
+        set_msg(r, tinkerglass_control_v1_Code_CODE_DENIED, "not over the network: connect the goggles over USB for this");
+        return 0;
+    }
     if (g_adb) tgc_legacy_data();     /* an install of 0.3.0 or older keeps its data elsewhere */
     ctx c = { f, q->id };
     switch (q->which_body) {
     case tinkerglass_control_v1_Request_launch_tag: do_launch(&q->body.launch, r); break;
     case tinkerglass_control_v1_Request_status_tag: do_status(r); break;
-    case tinkerglass_control_v1_Request_get_config_tag: do_get_config(&q->body.get_config, r); break;
-    case tinkerglass_control_v1_Request_set_config_tag: do_set_config(&q->body.set_config, r); break;
+    case tinkerglass_control_v1_Request_get_config_tag: do_get_config(f, &q->body.get_config, r); break;
+    case tinkerglass_control_v1_Request_set_config_tag: do_set_config(f, &q->body.set_config, r); break;
     case tinkerglass_control_v1_Request_read_file_tag: do_read_file(&q->body.read_file, r); break;
     case tinkerglass_control_v1_Request_write_file_tag: do_write_file(&q->body.write_file, r); break;
     case tinkerglass_control_v1_Request_disk_usage_tag: do_disk_usage(r); break;

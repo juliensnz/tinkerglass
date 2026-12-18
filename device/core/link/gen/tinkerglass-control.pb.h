@@ -21,7 +21,8 @@ typedef enum _tinkerglass_control_v1_Role {
     tinkerglass_control_v1_Role_ROLE_UNSPECIFIED = 0,
     tinkerglass_control_v1_Role_ROLE_WEB_APP = 1,
     tinkerglass_control_v1_Role_ROLE_PC_APP = 2,
-    tinkerglass_control_v1_Role_ROLE_CLI = 3
+    tinkerglass_control_v1_Role_ROLE_CLI = 3,
+    tinkerglass_control_v1_Role_ROLE_PHONE_APP = 4
 } tinkerglass_control_v1_Role;
 
 typedef enum _tinkerglass_control_v1_Code {
@@ -231,6 +232,7 @@ typedef struct _tinkerglass_control_v1_Status {
 typedef struct _tinkerglass_control_v1_Setting {
     char key[40];
     char value[96]; /* as stored: bool "1"/"0", int in decimal, enum the option */
+    bool hidden; /* from the goggles, over the network: a password is stored, and is */
 } tinkerglass_control_v1_Setting;
 
 /* Every setting of one mod ("" = of every mod with settings), with the defaults filled in. */
@@ -661,8 +663,8 @@ extern "C" {
 #define _tinkerglass_control_v1_Protocol_ARRAYSIZE ((tinkerglass_control_v1_Protocol)(tinkerglass_control_v1_Protocol_PROTOCOL_V2+1))
 
 #define _tinkerglass_control_v1_Role_MIN tinkerglass_control_v1_Role_ROLE_UNSPECIFIED
-#define _tinkerglass_control_v1_Role_MAX tinkerglass_control_v1_Role_ROLE_CLI
-#define _tinkerglass_control_v1_Role_ARRAYSIZE ((tinkerglass_control_v1_Role)(tinkerglass_control_v1_Role_ROLE_CLI+1))
+#define _tinkerglass_control_v1_Role_MAX tinkerglass_control_v1_Role_ROLE_PHONE_APP
+#define _tinkerglass_control_v1_Role_ARRAYSIZE ((tinkerglass_control_v1_Role)(tinkerglass_control_v1_Role_ROLE_PHONE_APP+1))
 
 #define _tinkerglass_control_v1_Code_MIN tinkerglass_control_v1_Code_CODE_OK
 #define _tinkerglass_control_v1_Code_MAX tinkerglass_control_v1_Code_CODE_BUSY
@@ -796,7 +798,7 @@ extern "C" {
 #define tinkerglass_control_v1_SessionInfo_init_default {_tinkerglass_control_v1_SessionMode_MIN, 0, 0, 0, 0, "", ""}
 #define tinkerglass_control_v1_LoaderHealth_init_default {0, 0, 0, 0, 0}
 #define tinkerglass_control_v1_App_init_default  {"", "", 0, 0}
-#define tinkerglass_control_v1_Setting_init_default {"", ""}
+#define tinkerglass_control_v1_Setting_init_default {"", "", 0}
 #define tinkerglass_control_v1_GetConfig_init_default {""}
 #define tinkerglass_control_v1_ModConfig_init_default {"", 0, {tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default, tinkerglass_control_v1_Setting_init_default}}
 #define tinkerglass_control_v1_Config_init_default {0, {tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default, tinkerglass_control_v1_ModConfig_init_default}}
@@ -870,7 +872,7 @@ extern "C" {
 #define tinkerglass_control_v1_SessionInfo_init_zero {_tinkerglass_control_v1_SessionMode_MIN, 0, 0, 0, 0, "", ""}
 #define tinkerglass_control_v1_LoaderHealth_init_zero {0, 0, 0, 0, 0}
 #define tinkerglass_control_v1_App_init_zero     {"", "", 0, 0}
-#define tinkerglass_control_v1_Setting_init_zero {"", ""}
+#define tinkerglass_control_v1_Setting_init_zero {"", "", 0}
 #define tinkerglass_control_v1_GetConfig_init_zero {""}
 #define tinkerglass_control_v1_ModConfig_init_zero {"", 0, {tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero, tinkerglass_control_v1_Setting_init_zero}}
 #define tinkerglass_control_v1_Config_init_zero  {0, {tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero, tinkerglass_control_v1_ModConfig_init_zero}}
@@ -997,6 +999,7 @@ extern "C" {
 #define tinkerglass_control_v1_Status_now_ms_tag 7
 #define tinkerglass_control_v1_Setting_key_tag   1
 #define tinkerglass_control_v1_Setting_value_tag 2
+#define tinkerglass_control_v1_Setting_hidden_tag 3
 #define tinkerglass_control_v1_GetConfig_mod_tag 1
 #define tinkerglass_control_v1_ModConfig_mod_tag 1
 #define tinkerglass_control_v1_ModConfig_values_tag 2
@@ -1424,7 +1427,8 @@ X(a, STATIC,   SINGULAR, BOOL,     ready,             4)
 
 #define tinkerglass_control_v1_Setting_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, STRING,   key,               1) \
-X(a, STATIC,   SINGULAR, STRING,   value,             2)
+X(a, STATIC,   SINGULAR, STRING,   value,             2) \
+X(a, STATIC,   SINGULAR, BOOL,     hidden,            3)
 #define tinkerglass_control_v1_Setting_CALLBACK NULL
 #define tinkerglass_control_v1_Setting_DEFAULT NULL
 
@@ -1919,8 +1923,8 @@ extern const pb_msgdesc_t tinkerglass_control_v1_Closing_msg;
 #define tinkerglass_control_v1_Commit_size       204
 #define tinkerglass_control_v1_Committed_size    230
 #define tinkerglass_control_v1_ConfigChanged_size 65
-#define tinkerglass_control_v1_ConfigSet_size    4516
-#define tinkerglass_control_v1_Config_size       54960
+#define tinkerglass_control_v1_ConfigSet_size    4580
+#define tinkerglass_control_v1_Config_size       55728
 #define tinkerglass_control_v1_Discard_size      202
 #define tinkerglass_control_v1_DiskUsage_size    7360
 #define tinkerglass_control_v1_Event_size        8223
@@ -1938,7 +1942,7 @@ extern const pb_msgdesc_t tinkerglass_control_v1_Closing_msg;
 #define tinkerglass_control_v1_LeaveRam_size     0
 #define tinkerglass_control_v1_LoaderHealth_size 55
 #define tinkerglass_control_v1_LogLines_size     8194
-#define tinkerglass_control_v1_ModConfig_size    4577
+#define tinkerglass_control_v1_ModConfig_size    4641
 #define tinkerglass_control_v1_ModManifest_size  12357
 #define tinkerglass_control_v1_Mount_size        227
 #define tinkerglass_control_v1_NewStage_size     0
@@ -1947,15 +1951,15 @@ extern const pb_msgdesc_t tinkerglass_control_v1_Closing_msg;
 #define tinkerglass_control_v1_ReadFile_size     275
 #define tinkerglass_control_v1_Reload_size       0
 #define tinkerglass_control_v1_Request_size      12573
-#define tinkerglass_control_v1_Response_size     55174
+#define tinkerglass_control_v1_Response_size     55942
 #define tinkerglass_control_v1_Revert_size       228
 #define tinkerglass_control_v1_Rollback_size     0
 #define tinkerglass_control_v1_Rolled_size       99
-#define tinkerglass_control_v1_ServerMessage_size 55178
+#define tinkerglass_control_v1_ServerMessage_size 55946
 #define tinkerglass_control_v1_SessionInfo_size  167
 #define tinkerglass_control_v1_SetBoot_size      2
-#define tinkerglass_control_v1_SetConfig_size    4579
-#define tinkerglass_control_v1_Setting_size      138
+#define tinkerglass_control_v1_SetConfig_size    4643
+#define tinkerglass_control_v1_Setting_size      140
 #define tinkerglass_control_v1_Settle_size       133
 #define tinkerglass_control_v1_ShellClose_size   6
 #define tinkerglass_control_v1_ShellData_size    8220

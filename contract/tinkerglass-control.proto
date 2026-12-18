@@ -66,6 +66,7 @@ enum Role {
   ROLE_WEB_APP = 1;
   ROLE_PC_APP = 2;
   ROLE_CLI = 3;
+  ROLE_PHONE_APP = 4;
 }
 
 // The client's first message on a connection. The server answers with Welcome; a client skips
@@ -304,6 +305,8 @@ message App {
 message Setting {
   string key = 1;
   string value = 2;                 // as stored: bool "1"/"0", int in decimal, enum the option
+  bool hidden = 3;                  // from the goggles, over the network: a password is stored, and is
+                                    // not told (`value` is ""); sent back, it would be cleared
 }
 
 // Every setting of one mod ("" = of every mod with settings), with the defaults filled in.

@@ -115,7 +115,7 @@ typedef struct {
     char def[TGC_CFG_VALUE];
     char label[64];
     char opts[1024];                     /* enum: "a|b|c" (16 options of 60 characters); int: "min|max|step[|unit]" */
-    int live;
+    int live, secret;
 } tgc_cfg_field;
 
 /* The fields of one mod (of every mod with NULL), in schema order; how many (at most max), -1

@@ -83,6 +83,7 @@ typedef struct iface {
     char name[16];                       /* for the log: "link 0", "link 1", "adb" */
     int out, in;                         /* ep1 (we read), ep2 (we write; stable while serve() runs) */
     int fifo;                            /* a stream, not an endpoint (--socket, host tests): EOF ends */
+    int net;
     pthread_t reader;                    /* the thread in serve() */
     atomic_int reading, ending;          /* serve() reads; the worker ended the connection */
     pthread_mutex_t qmu;                 /* the requests the reader took, for the worker */

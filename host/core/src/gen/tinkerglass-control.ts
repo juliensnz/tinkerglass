@@ -61,7 +61,7 @@ export namespace Protocol {
   export type V2 = typeof Protocol.V2;
 }
 
-export const Role = { UNSPECIFIED: 0, WEB_APP: 1, PC_APP: 2, CLI: 3 } as const;
+export const Role = { UNSPECIFIED: 0, WEB_APP: 1, PC_APP: 2, CLI: 3, PHONE_APP: 4 } as const;
 
 export type Role = typeof Role[keyof typeof Role];
 
@@ -70,6 +70,7 @@ export namespace Role {
   export type WEB_APP = typeof Role.WEB_APP;
   export type PC_APP = typeof Role.PC_APP;
   export type CLI = typeof Role.CLI;
+  export type PHONE_APP = typeof Role.PHONE_APP;
 }
 
 export const Code = {
@@ -498,6 +499,8 @@ export interface Setting {
   key: string;
   /** as stored: bool "1"/"0", int in decimal, enum the option */
   value: string;
+  /** from the goggles, over the network: a password is stored, and is */
+  hidden: boolean;
 }
 
 /** Every setting of one mod ("" = of every mod with settings), with the defaults filled in. */
@@ -3007,7 +3010,7 @@ export const App: MessageFns<App> = {
 };
 
 function createBaseSetting(): Setting {
-  return { key: "", value: "" };
+  return { key: "", value: "", hidden: false };
 }
 
 export const Setting: MessageFns<Setting> = {
@@ -3017,6 +3020,9 @@ export const Setting: MessageFns<Setting> = {
     }
     if (message.value !== "") {
       writer.uint32(18).string(message.value);
+    }
+    if (message.hidden !== false) {
+      writer.uint32(24).bool(message.hidden);
     }
     return writer;
   },
@@ -3048,6 +3054,14 @@ export const Setting: MessageFns<Setting> = {
             }
 
             message.value = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.hidden = reader.bool();
             continue;
           }
         }

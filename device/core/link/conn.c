@@ -410,6 +410,7 @@ static void *worker(void *arg) {
             unsigned t = 0;
             for (pb_size_t i = 0; i < in.body.subscribe.topics_count; i++)
                 if (in.body.subscribe.topics[i] > 0 && in.body.subscribe.topics[i] < 32) t |= 1u << in.body.subscribe.topics[i];
+            if (f->net) t &= TOPIC(TOPIC_STATUS) | TOPIC(TOPIC_CONFIG);
             subscribe(f, t);
             continue;                    /* no answer */
         }
