@@ -229,7 +229,15 @@ static int valid_arg(const char *a) {
     return 1;
 }
 
-static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
+/* A phone starts an app as a tap in the menu does. Arguments reach programs that run as root (PC Display's
+ * -l writes a file anywhere, its -p and -A listen unencrypted on every address), so a phone has none
+ * but the two that Screen Cast's entry takes. */
+static int net_allows_args(const entry *x, const tinkerglass_control_v1_Launch *l) {
+    return !l->args_count || (l->args_count == 1 && !strcmp(x->id, TG_CAST_NET_ENTRY) &&
+                              (!strcmp(l->args[0], "--network") || !strcmp(l->args[0], "--stop")));
+}
+
+static void do_launch(const iface *f, const tinkerglass_control_v1_Launch *l, response *r) {
     if (!tgc_valid_token(l->entry, sizeof l->entry - 1)) {
         set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "Launch needs an entry id");
         return;
@@ -260,6 +268,10 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
         else
             set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_INSTALLED,
                     "no app \"%s\" in the installed tinkerglass version (is its mod installed?)", l->entry);
+        goto out;
+    }
+    if (f->net && !net_allows_args(x, l)) {
+        set_msg(r, tinkerglass_control_v1_Code_CODE_DENIED, "not with these arguments over the network: connect the goggles over USB for this");
         goto out;
     }
     char line[1000];
@@ -710,7 +722,7 @@ int handle_request(iface *f, const tinkerglass_control_v1_Request *q, response *
     if (g_adb) tgc_legacy_data();     /* an install of 0.3.0 or older keeps its data elsewhere */
     ctx c = { f, q->id };
     switch (q->which_body) {
-    case tinkerglass_control_v1_Request_launch_tag: do_launch(&q->body.launch, r); break;
+    case tinkerglass_control_v1_Request_launch_tag: do_launch(f, &q->body.launch, r); break;
     case tinkerglass_control_v1_Request_status_tag: do_status(r); break;
     case tinkerglass_control_v1_Request_get_config_tag: do_get_config(f, &q->body.get_config, r); break;
     case tinkerglass_control_v1_Request_set_config_tag: do_set_config(f, &q->body.set_config, r); break;

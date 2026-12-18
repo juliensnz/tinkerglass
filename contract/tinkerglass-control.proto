@@ -198,6 +198,8 @@ message Response {
 // environment and SELinux domain as the UI), with `args` after the entry's own arguments. The
 // server answers once the app is ready (it wrote `ready` with its pid into its run dir), when
 // `ready_timeout_ms` is over, or at once after the start with `ready_timeout_ms` 0.
+// Over the network `args` must be empty (else CODE_DENIED), except for Screen Cast's entry, which
+// takes exactly one, "--network" or "--stop".
 message Launch {
   string entry = 1;                 // menu entry id, or mod id (its first app entry): "pcdisplay"
   repeated string args = 2;         // no whitespace inside an argument; at most 12

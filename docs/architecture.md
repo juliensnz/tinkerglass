@@ -696,6 +696,9 @@ its stream, where they are produced and used.
   and later gets the key can read it.
 - **What a phone may do** (`net_allows` in `link.c`, a list of what is allowed): launch, status, settings,
   schema, reload, power, and the status and config events. No files, shell, install, start, stop, USB or log.
+  A launch takes no arguments (`net_allows_args`), because programs that run as root read them: PC Display's could
+  write a file anywhere or open an unencrypted port. The exception is `--network` or `--stop`, alone, for Screen
+  Cast's entry.
   A setting marked `secret` can be set, but its value is never sent (`Setting.hidden`).
 
 Each connection has a thread that does the handshake and translates records to a socket pair; the far end of the

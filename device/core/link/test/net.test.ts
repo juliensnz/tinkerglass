@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { ClientMessage, Code, ControlLink, FrameReader, LinkError, PROTOCOL, Rol
 import { killAll, tmpDir } from "../../../../host/leftovers.ts";
 import { linuxC } from "../../../../host/testing.ts";
 import { MEM_B, buildHostLink, fakeMem } from "../../../runtime/tgd/test/hostbuild.ts";
+import { readyLine, socketPipe } from "../../../../host/cli/src/adb.ts";
 import { PORT, Refused, pair, secure, type Phone } from "./netclient.ts";
 
 const { after, afterEach, before, describe, test } = linuxC;
@@ -171,6 +172,64 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     const got = ServerMessage.decode((await s.recv()).subarray(8));
     assert.equal((got.body as { value: { code: number } }).value.code, Code.DENIED);
     await s.close();
+  });
+
+  test("a phone starts apps, but passes no arguments except Screen Cast's two", async () => {
+    const r = makeRoot(), menu = join(r.run, "menu"), taken = join(r.run, "taken");
+    const row = (id: string, args = "") => `${id}\t100\tApp\t\t\tmods/${id.split(".")[0]}/bin/app\t${args}`;
+    writeFileSync(join(r.version, "menu"), ["pcdisplay.0", "screencast.0", "screencast.1", "demo.0"].map((id) => row(id)).join("\n") + "\n");
+    for (const mod of ["pcdisplay", "screencast", "demo"]) {
+      mkdirSync(join(r.version, "mods", mod, "bin"), { recursive: true });
+      copyFileSync(NETWORK, join(r.version, "mods", mod, "bin/app"));   // a program that sleeps
+    }
+    const lines: string[] = [];
+    const timer = setInterval(() => {                // core.menu: takes a request and starts the app
+      for (const f of readdirSync(menu).filter((n) => n.startsWith("launch-"))) {
+        renameSync(join(menu, f), taken);
+        const line = readFileSync(taken, "utf8").trim();
+        lines.push(line);
+        const p = spawn(join(r.version, "mods", line.split(".")[0], "bin/app"), { stdio: "ignore" });
+        procs.push(p);
+        setTimeout(() => p.kill("SIGKILL"), 400);
+      }
+    }, 10);
+    try {
+      await startLink(r);
+      networkUp(r);
+      const l = await phone(await paired(r));
+      const denied = async (entry: string, ...args: string[]) => {
+        await assert.rejects(l.launch({ entry, args, replace: true }), (e: LinkError) => e.code === Code.DENIED, `${entry} ${args.join(" ")}`);
+        assert.deepEqual(lines, [], "no launch request is written");
+      };
+      for (const entry of ["pcdisplay", "pcdisplay.0"]) {
+        await denied(entry, "-l", "/data/tinkerglass/config/x");
+        await denied(entry, "-p", "5000", "-A");
+        await denied(entry, "--network");
+      }
+      for (const entry of ["screencast", "screencast.0"]) {
+        for (const args of [["--usb"], ["--network", "--stop"], ["--network", "--network"], ["-l", "/x"], ["--network=1"], ["--networ"]]) await denied(entry, ...args);
+      }
+      await denied("screencast.1", "--network");     // the entry decides, not the mod's name
+      const starts = async (link: ControlLink, want: string, entry: string, ...args: string[]) => {
+        await link.launch({ entry, args, replace: true });
+        assert.deepEqual(lines.splice(0), [want]);
+      };
+      await starts(l, "screencast.0 --network", "screencast", "--network");
+      await starts(l, "screencast.0 --stop", "screencast.0", "--stop");
+      for (const id of ["pcdisplay.0", "screencast.0", "demo.0"]) await starts(l, id, id);
+      await l.close();
+      // a host over ADB: any argument, as before
+      const name = `net-test-${process.pid}`;
+      const server = spawn(LINK, ["--socket", name], { env: { ...process.env, TG_ROOT: r.dir }, stdio: ["pipe", "pipe", "pipe"] });
+      procs.push(server);
+      await readyLine(server, `listening ${name}`, 5000, "the server");
+      const host = new ControlLink(socketPipe(connect({ path: `\0${name}` }), server, "the server"));
+      await host.hello(Role.CLI, "test", 4000);
+      await starts(host, "pcdisplay.0 -l /tmp/log", "pcdisplay", "-l", "/tmp/log");
+      await starts(host, "pcdisplay.0 -p 5000 -A", "pcdisplay", "-p", "5000", "-A");
+      await starts(host, "screencast.0 --usb extra", "screencast", "--usb", "extra");
+      await host.close();
+    } finally { clearInterval(timer); }
   });
 
   test("wrong codes: refused, and after a few the code ends; a code runs out; bad names do not pair", async () => {
