@@ -34,8 +34,8 @@ test("the console reports what it shows: rail, rows, selection, a dialog, closed
     assert.equal(sys.focus, "content");
     assert.equal(sys.items.find((i) => i.index === sys.sel)?.label, "Stop until reboot");
     assert.deepEqual(sys.items.map((i) => i.label),
-      ["Reboot", "Power off", "TINKERGLASS", "Stop until reboot", "Turn off permanently"]);
-    assert.ok(sys.items.filter((i) => i.selectable).every((i) => i.danger));
+      ["Reboot", "Power off", "TINKERGLASS", "Stop until reboot", "Turn off permanently", "PHONES", "Pair a phone", "Forget all phones"]);
+    assert.deepEqual(sys.items.filter((i) => i.selectable && !i.danger).map((i) => i.label), ["Pair a phone"]);
     assert.equal(sys.items.find((i) => i.label === "TINKERGLASS")?.selectable, false);
     await d.tab("Info");
     const info = d.state!;
