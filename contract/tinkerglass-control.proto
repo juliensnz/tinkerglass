@@ -16,6 +16,28 @@
 // also use the length to join a transfer that arrived in pieces. A receiver drops a frame of
 // another frame version, a nonzero byte 3, or a stream it does not know.
 //
+// Over the network (TCP, limits.link_net_port of contract/device.json, on the address the goggles
+// have while their Network mod is on; only once a phone paired or while one may): the same frames
+// inside encrypted records, after a handshake with a key both sides know. Integers are
+// little-endian, HMAC is HMAC-SHA256, | joins bytes, the quoted texts are ASCII without a NUL.
+//
+//   client  "TGL1" | id (8 bytes) | nc (32 random bytes)
+//   server  u8 status; unless it is 0 the server closes: 1 it does not know the id, 2 no pairing is
+//           under way, 3 too many connections (a hint, not authenticated: keep the key)
+//   server  ns (32 random bytes) | HMAC(key, "tgl1-server" | id | nc | ns)
+//   client  HMAC(key, "tgl1-client" | id | nc | ns)
+//   then each way records of u32 n (1 to 16392) | n bytes of ciphertext | tag (16 bytes):
+//           ChaCha20-Poly1305 with the key HMAC(key, "tgl1-c2s" | id | nc | ns) from the client and
+//           "tgl1-s2c" from the server, the nonce 4 zero bytes | u64 count of the records sent before
+//           in that direction, and the 4 bytes of n as the associated data
+//
+// The records carry a stream: a frame may span records, a record may hold several. To pair, `id` is
+// 8 zero bytes and the key PBKDF2-HMAC-SHA256(code, salt nc | ns, 100000 rounds, 32 bytes), where
+// `code` is the 8 characters the goggles show (upper case, no dash). The client's only record is its name (UTF-8, 1 to 40 bytes), the
+// server's is id (8 bytes) | key (32 bytes), for every later connection; then the server closes.
+// The network serves launch, status, settings, reload and power, and the status and config events;
+// anything else is CODE_DENIED.
+//
 // Versions: client and server speak exactly one protocol each, the highest value of `Protocol`,
 // and talk only when the two are equal. The server answers a Hello of another protocol with its
 // Welcome (so the client learns what the goggles speak), then Event.closing, and serves nothing
