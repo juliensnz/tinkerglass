@@ -24,6 +24,7 @@
 #include "crypto.h"
 #include "mdns.h"
 #include "netstate.h"
+#include "pake.h"
 #include "pairing.h"
 #include "tgc.h"
 
@@ -154,16 +155,23 @@ static void mac(const uint8_t *key, size_t keylen, const char *label, const uint
 
 static void refuse(conn *c, uint8_t status) { (void)write_full(c->fd, &status, 1); }
 
-/* A wrong proof for the code on the goggles: after a few, the code ends. */
-static void pair_failed(const char *code) {
-    pthread_mutex_lock(&g_pair_mu);
-    if (strcmp(g_tried, code)) { snprintf(g_tried, sizeof g_tried, "%s", code); g_tries = 0; }
+/* Whether a phone's proof for the code on the goggles is right. After a few wrong ones the code ends, and a
+ * right one is no longer told apart: several connections at once get no more tries. */
+static int pair_check(const char *code, int right) {
     char now[PAIR_CODE + 1];
-    if (++g_tries >= TG_LIMIT_LINK_PAIR_TRIES && pair_code(now) && !strcmp(now, code)) {
-        pair_stop();
-        g_srv.log('W', "pairing ended after %d wrong codes", g_tries);
+    pthread_mutex_lock(&g_pair_mu);
+    int ok = pair_code(now) && !strcmp(now, code);
+    if (ok && !right) {
+        ok = 0;
+        if (strcmp(g_tried, code)) { snprintf(g_tried, sizeof g_tried, "%s", code); g_tries = 0; }
+        if (++g_tries >= TG_LIMIT_LINK_PAIR_TRIES) {
+            pair_stop();
+            g_tried[0] = 0;
+            g_srv.log('W', "pairing ended after %d wrong codes", g_tries);
+        }
     }
     pthread_mutex_unlock(&g_pair_mu);
+    return ok;
 }
 
 /* valid UTF-8 without control characters: it goes into a file and on the screen */
@@ -206,44 +214,67 @@ static void pair(conn *c, const char *code, int64_t deadline) {
     (void)send_record(c, out, sizeof out);
 }
 
+static void record_keys(conn *c, const uint8_t key[PAIR_KEY], const uint8_t *seed, size_t n) {
+    c->rx.count = c->tx.count = 0;
+    mac(key, PAIR_KEY, "tgl1-c2s", seed, n, c->rx.key);
+    mac(key, PAIR_KEY, "tgl1-s2c", seed, n, c->tx.key);
+}
+
+/* The phone proves the code first, so a wrong guess learns nothing and is counted. */
+static void pairing(conn *c, const char *code, const uint8_t *seed, size_t n, int64_t deadline) {
+    const uint8_t *sid = seed + PAIR_ID;
+    uint8_t out[1 + NONCE + PAKE_SHARE], got[PAKE_SHARE + MAC], secret[32], key[PAKE_KEY], m[MAC];
+    uint8_t *share = out + 1 + NONCE;
+    if (link_pake_start(code, sid, 2 * NONCE, secret, share) < 0) return;
+    out[0] = ST_OK;
+    memcpy(out + 1, sid + NONCE, NONCE);
+    if (write_full(c->fd, out, sizeof out) < 0 || read_full(c->fd, got, sizeof got, deadline) < 0) return;
+    int right = link_pake_finish(secret, got, sid, 2 * NONCE, got, share, key) == 0;
+    if (right) {
+        mac(key, sizeof key, "tgl1-client", seed, n, m);
+        right = link_ct_equal(m, got + PAKE_SHARE, MAC);
+    }
+    if (!pair_check(code, right)) {
+        g_srv.log('W', "%s: wrong pairing code", c->peer);
+        return;
+    }
+    mac(key, sizeof key, "tgl1-server", seed, n, m);
+    if (write_full(c->fd, m, MAC) < 0) return;
+    record_keys(c, key, seed, n);
+    pair(c, code, deadline);
+}
+
 /* 1: a paired phone, its keys set. 0: nothing to serve (refused, failed, or it only paired). */
 static int handshake(conn *c) {
-    static const uint8_t pairing[PAIR_ID];
+    static const uint8_t none[PAIR_ID];
     int64_t deadline = tgc_mono_ms() + TG_LIMIT_LINK_NET_HANDSHAKE_MS;
-    uint8_t hello[HELLO], seed[PAIR_ID + 2 * NONCE], key[PAIR_KEY], m[MAC], got[MAC], out[1 + NONCE + MAC];
-    char code[PAIR_CODE + 1];
+    uint8_t hello[HELLO], seed[PAIR_ID + 2 * NONCE], m[MAC], got[MAC], out[1 + NONCE + MAC];
     if (read_full(c->fd, hello, sizeof hello, deadline) < 0 || memcmp(hello, MAGIC, 4)) return 0;
-    const uint8_t *id = hello + 4;
-    int new = !memcmp(id, pairing, PAIR_ID);
-    if (new) {
-        if (!pair_code(code)) { refuse(c, ST_NO_PAIRING); return 0; }
-    } else {
-        pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
-        int n = pair_phones(all), i = 0;
-        while (i < n && memcmp(all[i].id, id, PAIR_ID)) i++;
-        if (i == n) { refuse(c, ST_UNKNOWN); return 0; }
-        c->phone = all[i];
-        memcpy(key, c->phone.key, PAIR_KEY);
-    }
     memcpy(seed, hello + 4, PAIR_ID + NONCE);
     if (link_random(seed + PAIR_ID + NONCE, NONCE) < 0) return 0;
-    if (new) link_pbkdf2(code, seed + PAIR_ID, 2 * NONCE, TG_LIMIT_LINK_PAIR_ROUNDS, key);
-    out[0] = ST_OK;
-    memcpy(out + 1, seed + PAIR_ID + NONCE, NONCE);
-    mac(key, sizeof key, "tgl1-server", seed, sizeof seed, out + 1 + NONCE);
-    if (write_full(c->fd, out, sizeof out) < 0 || read_full(c->fd, got, sizeof got, deadline) < 0) return 0;
-    mac(key, sizeof key, "tgl1-client", seed, sizeof seed, m);
-    if (!link_ct_equal(m, got, MAC)) {
-        g_srv.log('W', "%s: wrong %s", c->peer, new ? "pairing code" : "key");
-        if (new) pair_failed(code);
+    if (!memcmp(seed, none, PAIR_ID)) {
+        char code[PAIR_CODE + 1];
+        if (pair_code(code)) pairing(c, code, seed, sizeof seed, deadline);
+        else refuse(c, ST_NO_PAIRING);
         return 0;
     }
-    c->rx.count = c->tx.count = 0;
-    mac(key, sizeof key, "tgl1-c2s", seed, sizeof seed, c->rx.key);
-    mac(key, sizeof key, "tgl1-s2c", seed, sizeof seed, c->tx.key);
-    if (!new) return 1;
-    pair(c, code, deadline);
-    return 0;
+    pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
+    int n = pair_phones(all), i = 0;
+    while (i < n && memcmp(all[i].id, seed, PAIR_ID)) i++;
+    if (i == n) { refuse(c, ST_UNKNOWN); return 0; }
+    c->phone = all[i];
+    const uint8_t *key = c->phone.key;
+    out[0] = ST_OK;
+    memcpy(out + 1, seed + PAIR_ID + NONCE, NONCE);
+    mac(key, PAIR_KEY, "tgl1-server", seed, sizeof seed, out + 1 + NONCE);
+    if (write_full(c->fd, out, sizeof out) < 0 || read_full(c->fd, got, sizeof got, deadline) < 0) return 0;
+    mac(key, PAIR_KEY, "tgl1-client", seed, sizeof seed, m);
+    if (!link_ct_equal(m, got, MAC)) {
+        g_srv.log('W', "%s: wrong key", c->peer);
+        return 0;
+    }
+    record_keys(c, key, seed, sizeof seed);
+    return 1;
 }
 
 /* ---- a connection ---------------------------------------------------------------------------- */

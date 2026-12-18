@@ -9,7 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PAIR_CODE 8                      /* characters of 5 random bits each: 40 bits, slow to try (link_pbkdf2) */
+#define PAIR_CODE 4                      /* digits: enough, as each try takes the goggles' answer (pake.h) */
 #define PAIR_ID 8
 #define PAIR_KEY 32
 #define PAIR_NAME 41

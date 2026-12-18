@@ -21,7 +21,7 @@ const { after, afterEach, before, describe, test } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const BIN = tmpDir("net-bin-");
 const LINK = join(BIN, "tinkerglass_link"), NETWORK = join(BIN, "network"), MONO = join(BIN, "mono");
-const HOST = "127.0.0.1", CODE = "ABCD2345";
+const HOST = "127.0.0.1", CODE = "0417";
 const { link_pair_tries: TRIES, link_keys_max: KEYS_MAX, link_net_max: CONNS } = device.limits;
 let procs: ChildProcess[] = [];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -149,7 +149,7 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     await until(() => events.length > 0, "the config event");
     await sleep(700);
     assert.ok(!JSON.stringify(events).includes("\"log\""), "no log for a phone");
-    assert.doesNotMatch(log(r), new RegExp(`hunter22|${CODE}|${Buffer.from(p.key).toString("hex")}`));
+    assert.doesNotMatch(log(r), new RegExp(`hunter22|\\s${CODE}\\b|${Buffer.from(p.key).toString("hex")}`));
     await l.close();
   });
 
@@ -245,14 +245,24 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     assert.ok(existsSync(r.pair), "the code was right: it stays");
     for (let i = 0; i < TRIES; i++) {
       assert.ok(existsSync(r.pair), `after ${i} wrong codes`);
-      // a wrong code is seen by the phone first, so prove a wrong one to the goggles by hand
-      const s = connect(PORT, HOST);
-      s.on("error", () => {});
-      s.write(Buffer.concat([Buffer.from("TGL1"), Buffer.alloc(8), randomBytes(32), randomBytes(32)]));
-      await new Promise((ok) => s.on("data", () => {}).on("close", ok));
+      if (i % 2) await assert.rejects(pair(HOST, "0418", "guess"), /wrong code/);
+      else {                                       // a share that gives a zero key, and no proof
+        const s = connect(PORT, HOST);
+        s.on("error", () => {});
+        s.write(Buffer.concat([Buffer.from("TGL1"), Buffer.alloc(8), randomBytes(32), Buffer.alloc(64)]));
+        await new Promise((ok) => s.on("data", () => {}).on("close", ok));
+      }
     }
     await until(() => !existsSync(r.pair), "the code to end");
-    assert.match(log(r), /pairing ended after 10 wrong codes/);
+    assert.match(log(r), new RegExp(`pairing ended after ${TRIES} wrong codes`));
+    // several at once get no more tries, and one that started in time is refused once the code ended
+    showCode(r);
+    await listening();
+    const codes = ["1111", "2222", "3333"];
+    for (let i = 0; i < 3 && existsSync(r.pair); i++) await Promise.allSettled(codes.map((c) => pair(HOST, c, "guess")));
+    assert.equal(existsSync(r.pair), false);
+    assert.equal(log(r).match(/pairing ended/g)!.length, 2);
+    assert.equal(existsSync(r.keys), false);
     showCode(r, 900);
     await listening();
     await sleep(1000);
@@ -260,7 +270,7 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     assert.equal(existsSync(r.keys), false);
     showCode(r);
     await listening();
-    await assert.rejects(pair(HOST, "ABCD2346", "typo"), /do not know the key/);
+    await assert.rejects(pair(HOST, "4170", "typo"), /wrong code/);
   });
 
   test("a changed, replayed or oversized record ends the connection; unknown phones and a full house are told", async () => {

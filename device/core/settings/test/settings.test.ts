@@ -401,7 +401,7 @@ function pairPage(p: PairRoot) {
   }, []);
   return { text, pages, dir };
 }
-const CODE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+const CODE = /^\d{4}$/;
 const logged = (p: PairRoot) => readFileSync(join(p.dir, "log/tinkerglass.log"), "utf8");
 
 test("Pair a phone, hotspot: the code, the Wi-Fi's name and its password, whatever the saved mode", async () => {
@@ -414,7 +414,7 @@ test("Pair a phone, hotspot: the code, the Wi-Fi's name and its password, whatev
     assert.deepEqual(pages[0].lines, { "Wi-Fi": "field goggles", Password: "hot spot pass" });
     assert.ok(!text.includes("joined-secret"));
     assert.ok(!existsSync(p.code), "Back ends the code");
-    assert.ok(!logged(p).includes("hot spot pass") && !logged(p).includes(pages[0].big.replace("-", "")) && !logged(p).includes(pages[0].big));
+    assert.ok(!logged(p).includes("hot spot pass") && !new RegExp(`\\s${pages[0].big}\\b`).test(logged(p)));
   } finally { await net.down(); }
 });
 
@@ -493,7 +493,7 @@ test("Pair a phone follows the link while it is open, and says who paired", asyn
     nets.push(networkUp(p, "hotspot", "tinkerglass"));
     await until(() => existsSync(p.code), "a code once the link is up");
     const first = readFileSync(p.code, "utf8");
-    assert.match(first, /^[A-HJ-NP-Z2-9]{8} \d+\n$/);
+    assert.match(first, /^\d{4} \d+\n$/);
     assert.equal(statSync(p.code).mode & 0o777, 0o600);
     await ui("title\tPair a phone");
     assert.ok(!readFileSync(uiState, "utf8").includes(first.slice(0, 4)), "the code stays out of the state file");

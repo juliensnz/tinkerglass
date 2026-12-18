@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../crypto.h"
+#include "../pake.h"
 
 static size_t unhex(const char *s, uint8_t *out, size_t max) {
     size_t n = strlen(s) / 2;
@@ -31,11 +32,36 @@ int main(int argc, char **argv) {
         hex(out, 32);
         return 0;
     }
-    if (!strcmp(argv[1], "pbkdf2") && argc == 5) {
+    if (!strcmp(argv[1], "x25519") && argc == 4) {
         uint8_t out[32];
-        size_t sl = unhex(argv[3], a, sizeof a);
-        link_pbkdf2(argv[2], a, sl, atoi(argv[4]), out);
+        unhex(argv[2], a, 32);
+        unhex(argv[3], b, 32);
+        int r = link_x25519(a, b, out);
         hex(out, 32);
+        return r < 0;
+    }
+    if (!strcmp(argv[1], "map") && argc == 3) {
+        uint8_t out[32];
+        unhex(argv[2], a, 32);
+        link_pake_map(a, out);
+        hex(out, 32);
+        return 0;
+    }
+    if (!strcmp(argv[1], "generator") && argc == 4) {
+        uint8_t out[32];
+        link_pake_generator(argv[2], a, unhex(argv[3], a, sizeof a), out);
+        hex(out, 32);
+        return 0;
+    }
+    if (!strcmp(argv[1], "key") && argc == 7) {          /* secret, theirs, sid, phone's, goggles' */
+        uint8_t key[32];
+        unhex(argv[2], a, 32);
+        unhex(argv[3], b, 32);
+        size_t sl = unhex(argv[4], c, sizeof c);
+        unhex(argv[5], d, 32);
+        unhex(argv[6], d + 32, 32);
+        if (link_pake_finish(a, b, c, sl, d, d + 32, key) < 0) { puts("FAIL"); return 1; }
+        hex(key, 32);
         return 0;
     }
     if (!strcmp(argv[1], "poly") && argc == 4) {

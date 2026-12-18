@@ -1159,13 +1159,11 @@ static void draw_pairing(tg_ui *ui, const net_link *l, const char *code, const c
     if (!*code) {
         tg_ui_message(ui, "Switch Network on first", "More, tinkerglass, Mods, Network. BACK cancels.");
     } else {
-        char big[PAIR_CODE + 2];
-        snprintf(big, sizeof big, "%.4s-%.4s", code, code + 4);
         tg_ui_line hotspot[] = { { .label = "Wi-Fi", .value = l->ssid }, { .label = *psk ? "Password" : "No password", .value = psk } };
         tg_ui_line joined[] = { { .label = "Wi-Fi", .value = l->ssid }, { .label = "Goggles' address", .value = l->address } };
         tg_ui_copy_page(ui, "Pair a phone", l->hotspot ? "Join the goggles' Wi-Fi with the phone, then enter this code in the phone app."
                                                        : "Join the same Wi-Fi with the phone, then enter this code in the phone app.",
-                        big, l->hotspot ? hotspot : joined, 2, "BACK  cancels");
+                        code, l->hotspot ? hotspot : joined, 2, "BACK  cancels");
     }
     tg_ui_present(ui);
 }

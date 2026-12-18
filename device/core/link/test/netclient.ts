@@ -5,7 +5,7 @@
 // but the pairing, which "Forget all phones" removes):
 //   node device/core/link/test/netclient.ts <address> <code the goggles show>     pairs, prints the key
 //   node device/core/link/test/netclient.ts <address> <key> [mod key=value]       status, or a setting
-import { createCipheriv, createDecipheriv, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, randomBytes, timingSafeEqual } from "node:crypto";
 import { connect, type Socket } from "node:net";
 import { ControlLink, Role, settings, type Pipe } from "../../../../host/core/src/link.ts";
 import { device } from "../../../../host/core/src/contract.ts";
@@ -22,6 +22,30 @@ export class Refused extends Error {
   readonly status: number;
   constructor(status: number) { super(`refused with status ${status}`); this.status = status; }
 }
+
+// CPace as the .proto has it, written apart from pake.c: BigInt for the map, OpenSSL's X25519.
+const P = 2n ** 255n - 19n, J = 486662n;
+const mod = (n: bigint) => ((n % P) + P) % P;
+const pow = (b: bigint, e: bigint) => { let r = 1n; for (b = mod(b); e; e >>= 1n, b = mod(b * b)) if (e & 1n) r = mod(r * b); return r; };
+const number = (b: Uint8Array) => BigInt(`0x${Buffer.from(b).reverse().toString("hex")}`);
+const lv = (...parts: (Uint8Array | string)[]) => Buffer.concat(parts.flatMap((p) => [Buffer.from([p.length]), Buffer.from(p)]));
+const sha256 = (...parts: Uint8Array[]) => createHash("sha256").update(Buffer.concat(parts)).digest();
+
+/** Elligator 2 for curve25519, the u coordinate. */
+export function map(b: Uint8Array): Buffer {
+  const u = number(b) & (2n ** 255n - 1n), v = mod(-J * pow(1n + 2n * u * u, P - 2n));
+  const x = pow(v ** 3n + J * v * v + v, (P - 1n) / 2n) === 1n ? v : mod(-v - J);
+  return Buffer.from(x.toString(16).padStart(64, "0"), "hex").reverse();
+}
+export const generator = (code: string, sid: Uint8Array) =>
+  map(sha256(lv("CPace255", code, Buffer.alloc(53 - code.length), "tinkerglass", sid)));
+/** Throws when the result is zero. */
+export const x25519 = (scalar: Uint8Array, point: Uint8Array) => diffieHellman({
+  privateKey: createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), scalar]), format: "der", type: "pkcs8" }),
+  publicKey: createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b656e032100", "hex"), point]), format: "der", type: "spki" }),
+});
+export const sessionKey = (secret: Uint8Array, theirs: Uint8Array, sid: Uint8Array, phone: Uint8Array, goggles: Uint8Array) =>
+  sha256(lv("CPace255_ISK", sid, x25519(secret, theirs)), lv(phone, ""), lv(goggles, ""));
 
 /** Reads exact counts of bytes from a socket. */
 class Reader {
@@ -55,10 +79,20 @@ export async function secure(address: string, id: Uint8Array, secret: Uint8Array
   sock.write(Buffer.concat([Buffer.from("TGL1"), id, nc]));
   const status = (await reader.read(1))[0];
   if (status) { sock.destroy(); throw new Refused(status); }
-  const ns = await reader.read(32), proof = await reader.read(32);
-  const key = typeof secret === "string" ? pbkdf2Sync(secret, Buffer.concat([nc, ns]), device.limits.link_pair_rounds, 32, "sha256") : secret;
+  const ns = await reader.read(32);
+  let key: Uint8Array, proof: Buffer;
+  if (typeof secret === "string") {
+    const sid = Buffer.concat([nc, ns]), theirs = await reader.read(32), own = randomBytes(32);
+    const share = x25519(own, generator(secret, sid));
+    key = sessionKey(own, theirs, sid, share, theirs);
+    sock.write(Buffer.concat([share, hmac(key, "tgl1-client", id, nc, ns)]));
+    proof = await reader.read(32).catch(() => { throw new Error("wrong code"); });
+  } else {
+    key = secret;
+    proof = await reader.read(32);
+  }
   if (!timingSafeEqual(proof, hmac(key, "tgl1-server", id, nc, ns))) { sock.destroy(); throw new Error("these goggles do not know the key"); }
-  sock.write(hmac(key, "tgl1-client", id, nc, ns));
+  if (typeof secret !== "string") sock.write(hmac(key, "tgl1-client", id, nc, ns));
   const tx = hmac(key, "tgl1-c2s", id, nc, ns), rx = hmac(key, "tgl1-s2c", id, nc, ns);
   let sent = 0n, got = 0n;
   const nonce = (n: bigint) => { const b = Buffer.alloc(12); b.writeBigUInt64LE(n, 4); return b; };
@@ -88,7 +122,7 @@ export interface Phone { id: Uint8Array; key: Uint8Array }
 
 /** Pairs with the code the goggles show. */
 export async function pair(address: string, code: string, name: string | Uint8Array, port = PORT): Promise<Phone> {
-  const s = await secure(address, PAIRING, code.toUpperCase().replace("-", ""), port);
+  const s = await secure(address, PAIRING, code, port);
   try {
     await s.send(typeof name === "string" ? new TextEncoder().encode(name) : name);
     const r = await s.recv();
