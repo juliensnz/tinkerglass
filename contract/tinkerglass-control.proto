@@ -61,6 +61,7 @@ enum Role {
   ROLE_WEB_APP = 1;
   ROLE_PC_APP = 2;
   ROLE_CLI = 3;
+  ROLE_PHONE_APP = 4;
 }
 
 // The client's first message on an interface. The server answers with Welcome; a client skips
@@ -76,7 +77,8 @@ message Hello {
 message Welcome {
   uint32 protocol = 1;              // the server's Protocol
   string version = 2;               // the server's tinkerglass build
-  uint32 interface = 3;             // which control interface this is: 0 or 1 (0 on --socket)
+  uint32 interface = 3;             // which control interface this is: 0 or 1 (0 on --socket), 2 and
+                                    // up for a phone
 }
 
 message Request {
@@ -286,6 +288,8 @@ message App {
 message Setting {
   string key = 1;
   string value = 2;                 // as stored: bool "1"/"0", int in decimal, enum the option
+  bool hidden = 3;                  // from the goggles, over the network: a password is stored, and is
+                                    // not told (`value` is ""); sent back, it would be cleared
 }
 
 // Every setting of one mod ("" = of every mod with settings), with the defaults filled in.

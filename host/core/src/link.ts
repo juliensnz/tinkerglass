@@ -327,7 +327,7 @@ export class ControlLink {
   /** Change some settings of a mod (checked on the goggles); `apply` reloads the UI when one
    *  that is not live changed. */
   async setConfig(mod: string, values: Record<string, string>, apply: boolean): Promise<ConfigSet> {
-    const list = Object.entries(values).map(([key, value]) => ({ key, value }));
+    const list = Object.entries(values).map(([key, value]) => ({ key, value, hidden: false }));
     return reply(await this.ok({ $case: "setConfig", value: { mod, values: list, apply } }, "saving the settings"), "configSet")
       ?? { values: [], reloadNeeded: false, reloading: false };
   }
