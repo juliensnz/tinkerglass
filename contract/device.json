@@ -98,9 +98,10 @@
     "hub_imu_on": "hub/imu_on",
     "link": "core/bin/tinkerglass_link",
     "link_lock": "link/link.lock",
-    "$link_net": "The control link over the network (docs/architecture.md). link_pair (in run): the code the console shows while a phone may pair, and until when. link_keys (in state): a line per paired phone.",
+    "$link_net": "The control link over the network (docs/architecture.md). link_pair (in run): the code the console shows while a phone may pair, and until when. link_keys (in state): a line per paired phone. network_state (in run): the Network mod's, in its README.",
     "link_pair": "link/pair",
     "link_keys": "link.keys",
+    "network_state": "network/network.state",
     "app_ready": "ready"
   },
   "labels": {
@@ -175,6 +176,10 @@
     "link_launch_take_ms": 2000,
     "link_ready_max_ms": 30000,
     "link_accept_ms": 10000,
+    "link_net_port": 47810,
+    "link_net_max": 4,
+    "link_net_handshake_ms": 5000,
+    "link_net_stall_ms": 10000,
     "link_pair_ms": 300000,
     "link_pair_tries": 10,
     "link_pair_rounds": 100000,
