@@ -43,7 +43,7 @@ export function buildHostLink(repo: string, out: string): void {
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
     "-I", join(link, "gen"), "-I", pb, "-I", join(repo, "device/runtime/tgd"),
-    "-o", out, join(link, "link.c"), join(link, "gen/tinkerglass-control.pb.c"), join(repo, "device/runtime/common/tgc.c"),
+    "-o", out, ...["link", "net", "pairing", "crypto"].map((f) => join(link, `${f}.c`)), join(link, "gen/tinkerglass-control.pb.c"), join(repo, "device/runtime/common/tgc.c"),
     ...LINK_TGD_SRC.map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
     ...["pb_common", "pb_encode", "pb_decode"].map((f) => join(pb, `${f}.c`)), "-lpthread",
   ], { stdio: "inherit" });

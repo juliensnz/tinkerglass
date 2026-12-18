@@ -2,7 +2,8 @@
 /*
  * core.link — serves the control protocol of contract/tinkerglass-control.proto
  * (docs/architecture.md, "Control link"): on the two control interfaces of the tinkerglass USB mode
- * ("control 0" and "control 1"), or to one client on an abstract Unix socket.
+ * ("control 0" and "control 1") and to paired phones on the network (net.c), or to one client on an
+ * abstract Unix socket.
  *
  *   tinkerglass_link <version dir>     started by tgd with every session (like the hub)
  *   tinkerglass_link --socket <name>   started by a host over ADB, from its own bundle (in the
@@ -67,6 +68,7 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "net.h"
 #include "pb_decode.h"
 #include "pb_encode.h"
 #include "tg_request.h"
@@ -79,6 +81,7 @@
 #endif
 
 #define NIF 2
+#define NNET TG_LIMIT_LINK_NET_MAX
 #define FRAME_MAGIC 'T'
 #define FRAME_VERSION 1
 #define FRAME_HDR 8
@@ -106,6 +109,7 @@ typedef struct iface {
     int out, in;                         /* ep1 (we read), ep2 (we write; under wmu) */
     int fifo;                            /* a stream, not an endpoint (--socket, host tests): EOF ends */
     int net;                             /* a phone: some requests only, no secrets */
+    atomic_int gone;                     /* a phone left: its event thread ends */
     int refused;                         /* its Hello had another protocol: nothing is served */
     atomic_int greeted;                  /* a client said Hello on this opening of the endpoints */
     pthread_mutex_t wmu;                 /* one writer at a time: answers and events */
@@ -125,7 +129,7 @@ typedef struct iface {
     pid_t pty_rpid;
     uint32_t pty_rsid;
 } iface;
-static iface g_if[NIF];
+static iface g_if[NIF + NNET];             /* the two interfaces, then the phones */
 
 static void lg(char level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void lg(char level, const char *fmt, ...) {
@@ -1647,7 +1651,8 @@ static void *event_thread(void *arg) {
     int nwas = conf_stamps(was);
     log_tail tail = { 0 };
     while (!g_term) {
-        tgc_sleep_ms(500);
+        for (int i = 0; i < 5 && !atomic_load(&f->gone); i++) tgc_sleep_ms(100);
+        if (atomic_load(&f->gone)) break;
         unsigned topics = atomic_load(&f->topics);
         long long st = status_stamp();
         int nnow = conf_stamps(now);
@@ -1838,8 +1843,24 @@ static void *say_closing(void *arg) {
     return NULL;
 }
 
+/* A phone on the network (net.c), in its connection's thread: a stream, as with --socket. */
+static void serve_phone(int slot, int fd, const char *phone) {
+    (void)phone;
+    iface *f = &g_if[NIF + slot];
+    *f = (iface){ .n = NIF + slot, .out = fd, .in = fd, .fifo = 1, .net = 1, .pty_fd = -1 };
+    snprintf(f->name, sizeof f->name, "phone %d", slot);
+    pthread_mutex_init(&f->wmu, NULL);
+    pthread_mutex_init(&f->pty_mu, NULL);
+    int events = pthread_create(&f->ev_thread, NULL, event_thread, f) == 0;
+    serve(f);
+    if (g_term && atomic_load(&f->greeted)) say_closing(f);   /* it was answering when the session ended */
+    atomic_store(&f->gone, 1);
+    if (events) pthread_join(f->ev_thread, NULL);
+    atomic_store(&f->greeted, 0);
+}
+
 static void closing_all(void) {
-    for (int i = 0; i < NIF; i++) {
+    for (int i = 0; i < NIF + NNET; i++) {
         pthread_t t;
         if (!atomic_load(&g_if[i].greeted) || pthread_create(&t, NULL, say_closing, &g_if[i]) != 0) {
             atomic_store(&g_if[i].greeted, 0);
@@ -1849,7 +1870,7 @@ static void closing_all(void) {
     }
     for (int t = 0; t < 30; t++) {
         int left = 0;
-        for (int i = 0; i < NIF; i++) left += atomic_load(&g_if[i].greeted);
+        for (int i = 0; i < NIF + NNET; i++) left += atomic_load(&g_if[i].greeted);
         if (!left) break;
         tgc_sleep_ms(10);
     }
@@ -2030,8 +2051,10 @@ int main(int argc, char **argv) {
             atomic_store(&g_if[i].ev_done, 1);
         } else started |= 1 << (i + NIF);
     }
+    net_start(&(net_server){ .serve = serve_phone, .log = lg });
     while (!g_term) tgc_sleep_ms(200);
     closing_all();
+    net_stop();
     wake_and_wait(started);
     lg('I', "stopped");
     _exit(0);

@@ -10,6 +10,9 @@ Newest first.
 
 - core.link 1.2.0: `get_schema` also tells a setting's help text, whether it is a password, and when it is
   shown (`help`, `secret` and `when` of mod.json).
+- core.link 1.3.0: serves paired phones over the Network mod's link, encrypted, for status, settings, app
+  starts, reload and power ([docs/architecture.md](docs/architecture.md), "Over the network"). Files, shell
+  and installs stay on USB and ADB.
 - core.settings 1.4.0: System has "Pair a phone" and "Forget all phones".
 
 ## 0.4.0 - 2026-12-14
