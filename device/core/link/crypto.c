@@ -32,6 +32,19 @@ void link_hmac_sha256(const uint8_t *key, size_t keylen, const uint8_t *msg, siz
     memset(pad, 0, sizeof pad);
 }
 
+void link_pbkdf2(const char *password, const uint8_t *salt, size_t saltlen, int rounds, uint8_t out[32]) {
+    uint8_t first[128], u[32];
+    if (saltlen > sizeof first - 4) saltlen = sizeof first - 4;
+    memcpy(first, salt, saltlen);
+    memcpy(first + saltlen, "\0\0\0\1", 4);
+    link_hmac_sha256((const uint8_t *)password, strlen(password), first, saltlen + 4, u);
+    memcpy(out, u, 32);
+    for (int r = 1; r < rounds; r++) {
+        link_hmac_sha256((const uint8_t *)password, strlen(password), u, 32, u);
+        for (int i = 0; i < 32; i++) out[i] ^= u[i];
+    }
+}
+
 static uint32_t rd32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }

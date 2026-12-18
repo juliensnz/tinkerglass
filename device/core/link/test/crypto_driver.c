@@ -31,6 +31,13 @@ int main(int argc, char **argv) {
         hex(out, 32);
         return 0;
     }
+    if (!strcmp(argv[1], "pbkdf2") && argc == 5) {
+        uint8_t out[32];
+        size_t sl = unhex(argv[3], a, sizeof a);
+        link_pbkdf2(argv[2], a, sl, atoi(argv[4]), out);
+        hex(out, 32);
+        return 0;
+    }
     if (!strcmp(argv[1], "poly") && argc == 4) {
         unhex(argv[2], a, 32);
         size_t ml = unhex(argv[3], b, sizeof b);

@@ -98,6 +98,8 @@
 #define TG_FILE_HUB_IMU_ON "hub/imu_on"
 #define TG_FILE_LINK "core/bin/tinkerglass_link"
 #define TG_FILE_LINK_LOCK "link/link.lock"
+#define TG_FILE_LINK_PAIR "link/pair"
+#define TG_FILE_LINK_KEYS "link.keys"
 #define TG_FILE_APP_READY "ready"
 
 #define TG_LABEL_EXEC "u:object_r:dji_services_exec:s0"
@@ -168,6 +170,10 @@
 #define TG_LIMIT_LINK_LAUNCH_TAKE_MS 2000
 #define TG_LIMIT_LINK_READY_MAX_MS 30000
 #define TG_LIMIT_LINK_ACCEPT_MS 10000
+#define TG_LIMIT_LINK_PAIR_MS 300000
+#define TG_LIMIT_LINK_PAIR_TRIES 10
+#define TG_LIMIT_LINK_PAIR_ROUNDS 100000
+#define TG_LIMIT_LINK_KEYS_MAX 8
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 32
 #define TG_LIMIT_SETTINGS_STRINGS 6

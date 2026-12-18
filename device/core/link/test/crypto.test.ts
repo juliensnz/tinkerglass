@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createCipheriv, createHmac, randomBytes } from "node:crypto";
+import { createCipheriv, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -36,6 +36,12 @@ describe("link crypto", () => {
       "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
     assert.equal(run("hmac", "aa".repeat(131), Buffer.from("Test Using Larger Than Block-Size Key - Hash Key First").toString("hex"))[0],
       "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+  });
+
+  test("PBKDF2-HMAC-SHA256: an RFC 7914 vector, and as node has it", () => {
+    assert.equal(run("pbkdf2", "passwd", hex(Buffer.from("salt")), "1")[0], "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc");
+    const salt = randomBytes(64);
+    assert.equal(run("pbkdf2", "ABCD2345", hex(salt), "1000")[0], hex(pbkdf2Sync("ABCD2345", salt, 1000, 32, "sha256")));
   });
 
   test("Poly1305: RFC 8439 section 2.5.2", () => {
