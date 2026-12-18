@@ -675,6 +675,32 @@ device, so the interface is free for the next attempt instead of looking claimed
 Head tracking is not part of the control requests: PC Display's poses travel with its video, in
 its stream, where they are produced and used.
 
+#### Over the network
+
+`core.link` also serves paired phones over TCP (`net.c`), for a client without USB such as an iPhone.
+
+- **When it listens**: only while the Network mod's link is up (its state file; the holder must be alive)
+  and a phone is paired or the console shows a code. It binds that link's address, port
+  `limits.link_net_port`, and accepts peers of that link's own network only. When the link goes, so do
+  the connections. At most `limits.link_net_max` at a time.
+- **Pairing**: More → tinkerglass → System → Pair a phone shows a random 8-character code (40 bits) for
+  `limits.link_pair_ms`. The key for the pairing handshake is PBKDF2 of it over both nonces
+  (`limits.link_pair_rounds`), so that trying every code against a recorded pairing takes 2^40 times that work. It works once and ends after `limits.link_pair_tries` wrong proofs, or when
+  the page closes. The phone proves the code, gives its name, and gets an id and a random 256-bit key of its own
+  (`state/link.keys`, mode 0600, at most `limits.link_keys_max`). "Forget all phones" removes them and cuts
+  off their connections; an uninstall removes them with `state`.
+- **On the wire**: mutual proof of the key (HMAC-SHA256 over both nonces), then ChaCha20-Poly1305 records
+  that carry the usual frames. The exact bytes are at the top of
+  [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto). The hotspot's default password
+  is public, so nothing relies on the Wi-Fi being private. No forward secrecy: someone who records the traffic
+  and later gets the key can read it.
+- **What a phone may do** (`net_allows` in `link.c`, a list of what is allowed): launch, status, settings,
+  schema, reload, power, and the status and config events. No files, shell, install, start, stop, USB or log.
+  A setting marked `secret` can be set, but its value is never sent (`Setting.hidden`).
+
+Each connection has a thread that does the handshake and translates records to a socket pair; the far end of the
+pair is served like `--socket`'s stream, so the protocol code is the same on every transport.
+
 ### Changes: requests that run tgd
 
 `tgd` stays the only writer of `/vendor` and of boot start. core.link does not write them: for a

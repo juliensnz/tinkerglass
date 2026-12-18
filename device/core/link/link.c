@@ -64,7 +64,10 @@ int g_adb;                                /* --socket: a host's server over ADB 
 volatile sig_atomic_t g_term;
 static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_launch_mu = PTHREAD_MUTEX_INITIALIZER;
-static iface g_if[NIF];
+#include "net.h"
+#define NNET TG_LIMIT_LINK_NET_MAX
+static iface g_if[NIF + NNET];
+static int iface_init(iface *f, int n, const char *name);
 
 void lg(char level, const char *fmt, ...) {
     va_list ap;
@@ -762,8 +765,26 @@ static void *say_closing(void *arg) {
     return NULL;
 }
 
+/* A phone on the network (net.c), in its connection's thread: a stream, as with --socket. */
+static void serve_phone(int slot, int fd, const char *phone) {
+    (void)phone;
+    iface *f = &g_if[NIF + slot];
+    if (!f->q) return;
+    f->in = f->out = fd;
+    f->fifo = f->net = 1;
+    f->refused = 0;
+    atomic_store(&f->topics, 0);
+    atomic_store(&f->gone, 0);
+    int events = pthread_create(&f->ev_thread, NULL, event_thread, f) == 0;
+    serve(f);
+    if (g_term && atomic_load(&f->greeted)) say_closing(f);   /* it was answering when the session ended */
+    atomic_store(&f->gone, 1);
+    if (events) pthread_join(f->ev_thread, NULL);
+    atomic_store(&f->greeted, 0);
+}
+
 static void closing_all(void) {
-    for (int i = 0; i < NIF; i++) {
+    for (int i = 0; i < NIF + NNET; i++) {
         pthread_t t;
         if (!atomic_load(&g_if[i].greeted) || pthread_create(&t, NULL, say_closing, &g_if[i]) != 0) {
             atomic_store(&g_if[i].greeted, 0);
@@ -773,7 +794,7 @@ static void closing_all(void) {
     }
     for (int t = 0; t < 30; t++) {
         int left = 0;
-        for (int i = 0; i < NIF; i++) left += atomic_load(&g_if[i].greeted);
+        for (int i = 0; i < NIF + NNET; i++) left += atomic_load(&g_if[i].greeted);
         if (!left) break;
         tgc_sleep_ms(10);
     }
@@ -974,8 +995,15 @@ int main(int argc, char **argv) {
             atomic_store(&g_if[i].ev_done, 1);
         } else started |= 1 << (i + NIF);
     }
+    for (int i = 0; i < NNET; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "phone %d", i);
+        iface_init(&g_if[NIF + i], NIF + i, name);
+    }
+    net_start(&(net_server){ .serve = serve_phone, .log = lg });
     while (!g_term) tgc_sleep_ms(200);
     closing_all();
+    net_stop();
     wake_and_wait(started);
     lg('I', "stopped");
     _exit(0);

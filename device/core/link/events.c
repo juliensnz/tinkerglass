@@ -149,7 +149,8 @@ void *event_thread(void *arg) {
     int nwas = conf_stamps(was);
     log_tail tail = { 0 };
     while (!g_term) {
-        tgc_sleep_ms(500);
+        for (int i = 0; i < 5 && !atomic_load(&f->gone); i++) tgc_sleep_ms(100);
+        if (atomic_load(&f->gone)) break;
         if (g_adb) tgc_legacy_data();    /* the installed version's data tree as of this look */
         unsigned topics = take_topics(f, &tail);
         long long st = status_stamp();
