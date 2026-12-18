@@ -5,7 +5,7 @@
   "version": "1.4.0",
   "summary": "The goggles' console (More → tinkerglass): Home, a page per installed mod with its switches, settings and status, and the logs.",
   "license": "AGPL-3.0-or-later",
-  "build": { "bins": { "tinkerglass_settings": { "src": ["settings.c", "../link/pairing.c", "../link/crypto.c"], "include": ["../link"], "use": ["ui"] } } },
+  "build": { "bins": { "tinkerglass_settings": { "src": ["settings.c", "../link/pairing.c", "../link/netstate.c", "../link/crypto.c"], "include": ["../link"], "use": ["ui"] } } },
   "assets": ["assets/settings-icon.rgba"],
   "menu": [
     { "label": "tinkerglass", "subtitle": "The installed mods: their switches, settings, status and logs", "icon": "assets/settings-icon.rgba",

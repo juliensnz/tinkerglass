@@ -1138,7 +1138,96 @@ static void detail_text(const char *title, const char *text, const int *start, c
     for (int i = 0; i < n; i++) fprintf(f, "wrap\t%.*s\n", len[i], text + start[i]);
     fclose(f);
 }
+
+static void copy_text(const char *what, const char *a, const char *b) {
+    const char *path = getenv("TG_UI_TEXT");
+    FILE *f = path ? fopen(path, "a") : NULL;
+    if (!f) return;
+    fprintf(f, "%s\t%s\t%s\n", what, a, b);
+    fclose(f);
+}
 #endif
+
+/* TG_FONT_TITLE at twice its size (bilinear): the atlases have no larger one. Returns the advance width. */
+static int text_big(tg_ui *ui, int x, int y, const char *s, uint32_t argb, int draw) {
+    const ui_font *f = &ui->font[TG_FONT_TITLE];
+    int pen = x;
+    while (*s) {
+        glyph_t g;
+        if (glyph(f, utf8_next(&s), &g) < 0) continue;
+        const uint8_t *a = f->data + g.off;
+        for (int dy = 0; draw && dy < 2 * g.h; dy++) {
+            int py = y + 2 * g.yo + dy;
+            if (py < 0 || py >= TG_UI_H) continue;
+            int y0 = dy / 2, y1 = dy & 1 ? (y0 + 1 < g.h ? y0 + 1 : y0) : y0 ? y0 - 1 : 0;   /* 3:1 between the nearest two */
+            for (int dx = 0; dx < 2 * g.w; dx++) {
+                int px = pen + 2 * g.xo + dx;
+                if (px < 0 || px >= TG_UI_W) continue;
+                int x0 = dx / 2, x1 = dx & 1 ? (x0 + 1 < g.w ? x0 + 1 : x0) : x0 ? x0 - 1 : 0;
+                unsigned cov = 9u * a[y0 * g.w + x0] + 3u * a[y0 * g.w + x1] + 3u * a[y1 * g.w + x0] + a[y1 * g.w + x1];
+                if (cov >= 16) blend(&ui->px[(size_t)py * TG_UI_W + px], argb, cov / 16);
+            }
+        }
+        pen += 2 * g.adv;
+    }
+    return pen - x;
+}
+
+/* text on as many lines as it needs, broken next to no space (it would not be seen there); the height used */
+static int text_whole(tg_ui *ui, int font, int x, int y, const char *s, int max_w, uint32_t argb) {
+    int lh = tg_ui_line_height(ui, font), top = y, left = (int)strlen(s);
+    while (left > 0) {
+        int take = fit_bytes(ui, font, s, left, max_w);
+        if (take < left) {
+            int at = take;
+            while (at > 1 && (s[at] == ' ' || s[at - 1] == ' ' || ((unsigned char)s[at] & 0xc0) == 0x80)) at--;
+            if (at > 1) take = at;
+        }
+        char buf[256];
+        memcpy(buf, s, (size_t)take);
+        buf[take] = 0;
+        tg_ui_text(ui, font, x, y, buf, argb);
+#ifdef TG_HOST
+        copy_text("wrap", buf, "");
+#endif
+        s += take;
+        left -= take;
+        y += lh;
+    }
+    return y - top;
+}
+
+void tg_ui_copy_page(tg_ui *ui, const char *title, const char *text, const char *big, const tg_ui_line *lines, int n, const char *hint) {
+    ui_state_message(ui, title, text);
+    pb c = cbox(ui);
+    if (ui->popup) {
+        memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
+        tg_ui_rect(ui, c.x, c.y, c.w, c.h, 40, C_CARD);
+        tg_ui_outline(ui, c.x, c.y, c.w, c.h, 40, 2, C_CARD_EDGE);
+    } else tg_ui_gradient(ui, C_BG_TOP, C_BG_BOTTOM);
+    int w = POP_W - 120, x = c.x + (c.w - w) / 2, y = c.y + 44;
+#ifdef TG_HOST
+    copy_text("copy", title, big);
+#endif
+    text_fit(ui, TG_FONT_STRONG, x, y, title, w, C_TEXT);
+    y += tg_ui_line_height(ui, TG_FONT_STRONG);
+    if (text) y += text_whole(ui, TG_FONT_SMALL, x, y + 4, text, w, C_MUTED) + 4;
+    y += 26;
+    tg_ui_rect(ui, x, y, w, 168, 24, C_PANE_TILE);
+    text_big(ui, x + (w - text_big(ui, 0, 0, big, 0, 0)) / 2, y + 22, big, C_ACCENT, 1);
+    y += 168 + 34;
+    for (int i = 0; i < n; i++) {
+#ifdef TG_HOST
+        copy_text("line", lines[i].label, lines[i].value);
+#endif
+        int font = *lines[i].value ? TG_FONT_SMALL : TG_FONT_BODY;
+        tg_ui_text(ui, font, x, y, lines[i].label, C_MUTED);
+        y += tg_ui_line_height(ui, font);
+        font = tg_ui_text_width(ui, TG_FONT_TITLE, lines[i].value) <= w ? TG_FONT_TITLE : TG_FONT_BODY;
+        y += text_whole(ui, font, x, y, lines[i].value, w, C_TEXT) + 22;
+    }
+    hint_line(ui, x, c.y + c.h - 40 - 37, w, hint);
+}
 
 int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
     pb c = cbox(ui);

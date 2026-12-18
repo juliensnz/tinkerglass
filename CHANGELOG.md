@@ -13,7 +13,8 @@ Newest first.
 - core.link 1.3.0: serves paired phones over the Network mod's link, encrypted, for status, settings, app
   starts, reload and power ([docs/architecture.md](docs/architecture.md), "Over the network"). Files, shell
   and installs stay on USB and ADB, and so do launch arguments, except Screen Cast's `--network` and `--stop`.
-- core.settings 1.4.0: System has "Pair a phone" and "Forget all phones".
+- core.settings 1.4.0: System has "Pair a phone" and "Forget all phones". The pairing page shows the code with
+  the Wi-Fi to join: the hotspot's name and password, or the joined network's name and the goggles' address.
 
 ## 0.4.0 - 2026-12-14
 

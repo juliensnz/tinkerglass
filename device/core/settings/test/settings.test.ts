@@ -18,6 +18,7 @@ const { after, before, test } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const TMP = tmpDir("settings-");
 const BIN = join(TMP, "tinkerglass_settings");
+const NETWORK = join(TMP, "network");   // the Network mod's holder: its state counts while a process of this name lives
 
 before(() => {
   const common = [
@@ -26,9 +27,11 @@ before(() => {
   ];
   for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
     execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src),
-      join(REPO, "device/core/link/pairing.c"), join(REPO, "device/core/link/crypto.c"), join(REPO, "device/lib/ui/ui.c"),
+      join(REPO, "device/core/link/pairing.c"), join(REPO, "device/core/link/netstate.c"), join(REPO, "device/core/link/crypto.c"), join(REPO, "device/lib/ui/ui.c"),
       join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
   }
+  writeFileSync(`${NETWORK}.c`, "#include <unistd.h>\nint main(void) { sleep(60); return 0; }\n");
+  execFileSync("cc", ["-o", NETWORK, `${NETWORK}.c`]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -357,33 +360,162 @@ test("Power off asks first, then requests power-off from the running session", a
   }
 });
 
-test("Pair a phone shows a new code while it is open and says who paired; Back ends the code", async () => {
-  const r = root();
-  const dir = join(r, "data/tinkerglass"), code = join(dir, "run/link/pair"), keys = join(dir, "state/link.keys");
-  for (const d of ["run/link", "state"]) mkdirSync(join(dir, d), { recursive: true });
-  const PAIR = `${SYSTEM},DOWN,DOWN,DOWN,DOWN,OK`;
-  const frames = mkdtempSync(join(TMP, "pair-"));
-  run(r, `${PAIR},BACK,BACK,BACK`, join(frames, "f-%02d.ppm"));
-  assert.ok(!existsSync(code) && !existsSync(keys));
-  // a phone pairs while the page is open
-  rmSync(remember(r), { force: true });
-  const said = join(frames, "said.txt");
-  const p = spawn(BIN, [], { env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: "-", TG_UI_TEXT: said, TG_UI_FONTS: join(REPO, "device/lib/ui/font") }, stdio: ["pipe", "ignore", "ignore"] });
-  const done = new Promise((ok) => p.once("exit", ok));
+const PAIR = `${SYSTEM},DOWN,DOWN,DOWN,DOWN,OK`;
+const realNetwork = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/network/mod.json"), "utf8")));
+
+/** A root with the Network mod's settings, where its link can be up. */
+function pairRoot(conf = "") {
+  const r = root(undefined, bundle(realNetwork)), dir = join(r, "data/tinkerglass");
+  for (const d of ["run/link", "run/network", "state"]) mkdirSync(join(dir, d), { recursive: true });
+  writeFileSync(join(dir, "config/network.conf"), conf);
+  return { r, dir, code: join(dir, "run/link/pair"), keys: join(dir, "state/link.keys"), state: join(dir, "run/network/network.state") };
+}
+type PairRoot = ReturnType<typeof pairRoot>;
+
+/** The link up: its state file, and the holder that makes it count. */
+function networkUp(p: PairRoot, mode: "hotspot" | "join", ssid: string, address = "192.168.4.1") {
+  const holder = spawn(NETWORK, { stdio: "ignore" });
+  const stat = readFileSync(`/proc/${holder.pid}/stat`, "utf8");
+  const write = (ssid: string, address: string, start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]) =>
+    writeFileSync(p.state, `state=up\nlink=wifi\nmode=${mode}\npid=${holder.pid}\nstart=${start}\ninterface=wlan0\naddress=${address}\nssid=${ssid}\n`);
+  write(ssid, address);
+  const gone = new Promise((ok) => holder.once("exit", ok));
+  return { write, down: () => { holder.kill("SIGKILL"); return gone; } };
+}
+
+/** The pages the console showed while a phone could pair: what was drawn, and the last frame. */
+function pairPage(p: PairRoot) {
+  const dir = mkdtempSync(join(process.env.TG_FRAMES ?? TMP, "pair-")), said = join(dir, "said.txt");
+  run(p.r, `${PAIR},BACK,BACK,BACK`, join(dir, "f-%02d.ppm"), false, said);
+  const text = readFileSync(said, "utf8");
+  const pages = text.split("\n").reduce<{ title: string; big: string; text: string; lines: Record<string, string> }[]>((all, l) => {
+    const [what, a, b] = l.split("\t");
+    if (what === "copy") all.push({ title: a, big: b, text: "", lines: {} });
+    else if (what === "line") all.at(-1)!.lines[a] = "";
+    else if (what === "wrap" && all.length) {         // what is drawn, line by line
+      const page = all.at(-1)!, label = Object.keys(page.lines).at(-1);
+      if (label) page.lines[label] += a;
+      else page.text += a;
+    }
+    return all;
+  }, []);
+  return { text, pages, dir };
+}
+const CODE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+const logged = (p: PairRoot) => readFileSync(join(p.dir, "log/tinkerglass.log"), "utf8");
+
+test("Pair a phone, hotspot: the code, the Wi-Fi's name and its password, whatever the saved mode", async () => {
+  const p = pairRoot("mode=join\nssid=home\npsk=joined-secret\nap_psk=hot spot pass\n");
+  const net = networkUp(p, "hotspot", "field goggles");
   try {
-    p.stdin!.write(PAIR.replaceAll(",", "\n") + "\n");
-    for (let i = 0; i < 300 && !existsSync(code); i++) await new Promise((ok) => setTimeout(ok, 10));
-    assert.match(readFileSync(code, "utf8"), /^[A-HJ-NP-Z2-9]{8} \d+\n$/);
-    assert.equal(statSync(code).mode & 0o777, 0o600);
-    writeFileSync(keys, `${"0".repeat(16)} ${"1".repeat(64)} My phone\n`);
-    rmSync(code);
-    await new Promise((ok) => setTimeout(ok, 700));
-    p.stdin!.write("BACK\nBACK\n");                // the page closed by itself: these leave the console
+    const { pages, text } = pairPage(p);
+    assert.equal(pages.length, 1);
+    assert.match(pages[0].big, CODE);
+    assert.deepEqual(pages[0].lines, { "Wi-Fi": "field goggles", Password: "hot spot pass" });
+    assert.ok(!text.includes("joined-secret"));
+    assert.ok(!existsSync(p.code), "Back ends the code");
+    assert.ok(!logged(p).includes("hot spot pass") && !logged(p).includes(pages[0].big.replace("-", "")) && !logged(p).includes(pages[0].big));
+  } finally { await net.down(); }
+});
+
+test("Pair a phone, open hotspot and the default password", async () => {
+  const p = pairRoot("ap_psk=\n"), net = networkUp(p, "hotspot", "tinkerglass");
+  try {
+    assert.deepEqual(pairPage(p).pages[0].lines, { "Wi-Fi": "tinkerglass", "No password": "" });
+    writeFileSync(join(p.dir, "config/network.conf"), "");
+    assert.equal(pairPage(p).pages[0].lines.Password, "tinkerglass");
+  } finally { await net.down(); }
+});
+
+test("Pair a phone, joined network: its name and the goggles' address, its password nowhere", async () => {
+  const p = pairRoot("mode=hotspot\npsk=joined-secret\nap_psk=hotspot-secret\n"), net = networkUp(p, "join", "home", "192.168.68.70");
+  writeFileSync(join(p.dir, "run/ui.state.req"), "t\n");   // what host tools are told, too
+  try {
+    const { pages, text } = pairPage(p);
+    assert.match(pages[0].big, CODE);
+    assert.deepEqual(pages[0].lines, { "Wi-Fi": "home", "Goggles' address": "192.168.68.70" });
+    const everything = [text, logged(p), ...readdirSync(join(p.dir, "run"), { recursive: true, withFileTypes: true })
+      .filter((f) => f.isFile()).map((f) => readFileSync(join(f.parentPath, f.name), "latin1"))].join("\n");
+    assert.doesNotMatch(everything, /joined-secret|hotspot-secret/);
+  } finally { await net.down(); }
+});
+
+test("Pair a phone, the longest name and password: whole, inside the card and above the hint", async () => {
+  const password = "W".repeat(40) + " " + "@".repeat(22);
+  for (const [ssid, psk] of [["M".repeat(32), password], ["tinkerglass at the flying field", "correct horse battery staple and one more word to make it 63 ch"]]) {
+    const p = pairRoot(`ap_psk=${psk}\n`), net = networkUp(p, "hotspot", ssid);
+    try {
+      const { pages, dir } = pairPage(p);
+      assert.equal(psk.length, 63);
+      assert.deepEqual(pages[0].lines, { "Wi-Fi": ssid, Password: psk });
+      const frame = join(dir, `f-${String(PAIR.split(",").length + 1).padStart(2, "0")}.ppm`);   // after an empty one, the first, and one a key
+      const drawn = (x0: number, y0: number, x1: number, y1: number) => count(frame, x0, y0, x1, y1, [0xe8, 0xf1, 0xf1]);
+      assert.ok(drawn(400, 560, 1520, 880) > 0, "the values");
+      assert.equal(drawn(1521, 70, 1578, 1010) + drawn(342, 70, 399, 1010), 0, "none in the margins");
+      assert.equal(drawn(400, 900, 1520, 930), 0, "none over the hint");
+    } finally { await net.down(); }
+  }
+});
+
+test("Pair a phone, no link or a stale state file: no code, and what to do first", async () => {
+  const p = pairRoot();
+  const none = () => {
+    const keysFrames = pairPage(p);
+    assert.equal(keysFrames.pages.length, 0);
+    assert.ok(!existsSync(p.code) && !existsSync(p.keys));
+  };
+  none();
+  const net = networkUp(p, "hotspot", "tinkerglass");
+  net.write("tinkerglass", "192.168.4.1", "1");                  // a reused pid
+  none();
+  net.write("tinkerglass", "192.168.4.1");
+  assert.equal(pairPage(p).pages.length, 1);
+  await net.down();                                               // the file stays
+  none();
+});
+
+test("Pair a phone follows the link while it is open, and says who paired", async () => {
+  const p = pairRoot(), said = join(p.r, "said.txt"), uiState = join(p.dir, "run/ui.state");
+  writeFileSync(join(p.dir, "run/ui.state.req"), "t\n");
+  const app = spawn(BIN, [], { env: { ...process.env, TG_ROOT: p.r, TG_UI_KEYS: "-", TG_UI_TEXT: said, TG_UI_FONTS: join(REPO, "device/lib/ui/font") }, stdio: ["pipe", "ignore", "ignore"] });
+  const done = new Promise((ok) => app.once("exit", ok));
+  const until = async (f: () => boolean, what: string) => {
+    for (let i = 0; i < 400; i++) { if (f()) return; await new Promise((ok) => setTimeout(ok, 10)); }
+    throw new Error(`timed out waiting for ${what}`);
+  };
+  const shows = (s: string) => until(() => existsSync(said) && readFileSync(said, "utf8").includes(s), s);
+  const ui = (s: string) => until(() => existsSync(uiState) && readFileSync(uiState, "utf8").includes(s), s);
+  const nets: ReturnType<typeof networkUp>[] = [];
+  try {
+    app.stdin!.write(PAIR.replaceAll(",", "\n") + "\n");
+    await ui("title\tSwitch Network on first");
+    assert.ok(!existsSync(p.code), "no link, no code");
+    nets.push(networkUp(p, "hotspot", "tinkerglass"));
+    await until(() => existsSync(p.code), "a code once the link is up");
+    const first = readFileSync(p.code, "utf8");
+    assert.match(first, /^[A-HJ-NP-Z2-9]{8} \d+\n$/);
+    assert.equal(statSync(p.code).mode & 0o777, 0o600);
+    await ui("title\tPair a phone");
+    assert.ok(!readFileSync(uiState, "utf8").includes(first.slice(0, 4)), "the code stays out of the state file");
+    await nets[0].down();
+    await until(() => !existsSync(p.code), "the code to end with the link");
+    await ui("title\tSwitch Network on first");
+    nets.push(networkUp(p, "join", "home", "10.0.0.7"));
+    await until(() => existsSync(p.code), "a new code");
+    const second = readFileSync(p.code, "utf8");
+    assert.notEqual(second, first);
+    await shows("10.0.0.7");
+    nets[1].write("home", "10.0.0.8");
+    await shows("10.0.0.8");
+    assert.equal(readFileSync(p.code, "utf8"), second, "another address, the same code");
+    writeFileSync(p.keys, `${"0".repeat(16)} ${"1".repeat(64)} My phone\n`);
+    rmSync(p.code);
+    await shows("Paired with My phone");
+    app.stdin!.write("BACK\nBACK\n");               // the page closed by itself: these leave the console
     await done;
-    assert.equal(p.exitCode, 0);
-  } finally { p.kill(); }
-  assert.match(readFileSync(said, "utf8"), /Paired with My phone/);
-  assert.ok(existsSync(keys));
+    assert.equal(app.exitCode, 0);
+  } finally { app.kill(); await Promise.all(nets.map((n) => n.down())); }
+  assert.ok(existsSync(p.keys));
 });
 
 test("Forget all phones asks first", () => {

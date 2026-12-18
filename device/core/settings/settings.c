@@ -11,6 +11,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "netstate.h"
 #include "pairing.h"
 #include "tg_request.h"
 #include "tg_status.h"
@@ -1152,23 +1153,54 @@ static int pills_key(console_t *c, const frame_t *f, int key) {
     return 1;
 }
 
-/* The code to type in the phone app, until it was used, ran out or a key was pressed. 1 on exit. */
+/* What a phone needs, in one place: the Wi-Fi the goggles are on now and the code. The password of a network
+ * they joined is someone else's: it is never read here. */
+static void draw_pairing(tg_ui *ui, const net_link *l, const char *code, const char *psk) {
+    if (!*code) {
+        tg_ui_message(ui, "Switch Network on first", "More, tinkerglass, Mods, Network. BACK cancels.");
+    } else {
+        char big[PAIR_CODE + 2];
+        snprintf(big, sizeof big, "%.4s-%.4s", code, code + 4);
+        tg_ui_line hotspot[] = { { .label = "Wi-Fi", .value = l->ssid }, { .label = *psk ? "Password" : "No password", .value = psk } };
+        tg_ui_line joined[] = { { .label = "Wi-Fi", .value = l->ssid }, { .label = "Goggles' address", .value = l->address } };
+        tg_ui_copy_page(ui, "Pair a phone", l->hotspot ? "Join the goggles' Wi-Fi with the phone, then enter this code in the phone app."
+                                                       : "Join the same Wi-Fi with the phone, then enter this code in the phone app.",
+                        big, l->hotspot ? hotspot : joined, 2, "BACK  cancels");
+    }
+    tg_ui_present(ui);
+}
+
+/* The code to type in the phone app, until it was used, ran out or a key was pressed. There is one only while
+ * the link is up, since nothing listens without it. 1 on exit. */
 static int pair_phone_page(tg_ui *ui, console_t *c) {
     pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
-    char code[PAIR_CODE + 1], now[PAIR_CODE + 1];
+    char code[PAIR_CODE + 1] = "", now[PAIR_CODE + 1], psk[TGC_CFG_VALUE] = "", was_psk[TGC_CFG_VALUE] = "";
     int before = pair_phones(NULL);
     if (before == TG_LIMIT_LINK_KEYS_MAX) { c->note = "Too many phones: forget them first"; c->failed = 1; return 0; }
-    if (pair_start(code) < 0) {
-        tgc_log('E', "settings", "cannot start pairing: %s", strerror(errno));
-        c->note = "Cannot pair now"; c->failed = 1;
-        return 0;
+    net_link l, was;
+    int key = TG_UI_NONE, draw = 1;
+    memset(&was, 0, sizeof was);
+    while (key == TG_UI_NONE && pair_phones(NULL) <= before) {
+        int up = net_link_read(&l);
+        psk[0] = 0;
+        if (up && l.hotspot && tgc_cfg_get(TG_NETWORK_MOD, "ap_psk", psk, sizeof psk) < 0) strcpy(psk, "See Mods, Network");
+        if (!up && *code) { pair_stop(); code[0] = 0; draw = 1; }
+        if (*code && (!pair_code(now) || strcmp(now, code))) break;
+        if (up && !*code) {
+            if (pair_start(code) < 0) {
+                tgc_log('E', "settings", "cannot start pairing: %s", strerror(errno));
+                c->note = "Cannot pair now"; c->failed = 1;
+                return 0;
+            }
+            draw = 1;
+        }
+        if (draw || l.hotspot != was.hotspot || strcmp(l.ssid, was.ssid) || strcmp(l.address, was.address) || strcmp(psk, was_psk))
+            draw_pairing(ui, &l, code, psk);
+        draw = 0;
+        was = l;
+        strcpy(was_psk, psk);
+        key = tg_ui_key(ui, 500);
     }
-    char title[PAIR_CODE + 2];
-    snprintf(title, sizeof title, "%.4s-%.4s", code, code + 4);
-    tg_ui_message(ui, title, "Enter this code in the phone app. BACK cancels.");
-    tg_ui_present(ui);
-    int key = TG_UI_NONE;
-    while (key == TG_UI_NONE && pair_code(now) && !strcmp(now, code)) key = tg_ui_key(ui, 500);
     pair_stop();
     int n = pair_phones(all);
     if (n > before) { snprintf(c->paired, sizeof c->paired, "Paired with %s", all[n - 1].name); c->note = c->paired; }
