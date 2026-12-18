@@ -18,7 +18,8 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 export function buildConsole(bin: string) {
   execFileSync("cc", ["-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
-    "-o", bin, join(REPO, "device/core/settings/settings.c"), join(REPO, "device/lib/ui/ui.c"),
+    "-I", join(REPO, "device/core/link"), "-o", bin, join(REPO, "device/core/settings/settings.c"),
+    join(REPO, "device/core/link/pairing.c"), join(REPO, "device/core/link/crypto.c"), join(REPO, "device/lib/ui/ui.c"),
     join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
 }
 

@@ -11,6 +11,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "pairing.h"
 #include "tg_request.h"
 #include "tg_status.h"
 #include "tg_ui.h"
@@ -470,7 +471,7 @@ static void change(field_t *f, int dir) {
 }
 
 /* ACT_STOP_ONLY: Turn off stopped the mods but could not keep them off at power-on */
-enum { ACT_NONE = -1, ACT_REBOOT, ACT_POWER_OFF, ACT_STOP, ACT_OFF, ACT_STOP_ONLY };
+enum { ACT_NONE = -1, ACT_REBOOT, ACT_POWER_OFF, ACT_STOP, ACT_OFF, ACT_STOP_ONLY, ACT_PAIR, ACT_FORGET };
 
 static int request(const char *dir, const char *file, const char *what) {
     char p[TGC_PATH_MAX];
@@ -637,6 +638,9 @@ static const struct { int action, icon, danger; const char *label, *question, *c
     { ACT_NONE, TG_ICON_NONE, 0, "TINKERGLASS", NULL, NULL, NULL },
     { ACT_STOP, TG_ICON_DISABLE, 0, "Stop until reboot", "Stop tinkerglass?", "The mods stop now and start again after the next reboot. Settings stay.", "Stop" },
     { ACT_OFF, TG_ICON_UNINSTALL, 1, "Turn off permanently", "Turn off tinkerglass?", "It stays off after reboots, until you turn it on from the PC.", "Turn off" },
+    { ACT_NONE, TG_ICON_NONE, 0, "PHONES", NULL, NULL, NULL },
+    { ACT_PAIR, TG_ICON_CAST, 0, "Pair a phone", NULL, NULL, NULL },
+    { ACT_FORGET, TG_ICON_PERSON, 1, "Forget all phones", "Forget all phones?", "Each phone has to pair again to change settings over Wi-Fi.", "Forget" },
 };
 
 /* What a page row is, for its keys */
@@ -859,7 +863,7 @@ typedef struct {
     line_id anchor[NTABS];
     int reload, ready, action, failed, nafter;   /* ready: the reload and its apps are prepared */
     const char *note;
-    char uptime[32], storage[32];
+    char uptime[32], storage[32], paired[PAIR_NAME + 16];
     char launch[TG_REQUEST_PATH];          /* an app's request, published once the popup is gone */
     char after[MAX_AFTER * (TXT + 1)];     /* ids the reload at closing would stop: for the next UI */
     char after_req[TG_REQUEST_PATH];       /* their request to tgd, prepared */
@@ -1041,7 +1045,7 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
         for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++)
             add(f, (tg_ui_item){ .label = actions[i].label,
                                  .kind = actions[i].action == ACT_NONE ? TG_ITEM_HEADER : TG_ITEM_ACTION,
-                                 .icon = actions[i].icon, .danger = actions[i].action != ACT_NONE });
+                                 .icon = actions[i].icon, .danger = actions[i].action != ACT_NONE && actions[i].action != ACT_PAIR });
         break;
     }
     restore_selection(c, f);
@@ -1148,11 +1152,41 @@ static int pills_key(console_t *c, const frame_t *f, int key) {
     return 1;
 }
 
+/* The code to type in the phone app, until it was used, ran out or a key was pressed. 1 on exit. */
+static int pair_phone_page(tg_ui *ui, console_t *c) {
+    pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
+    char code[PAIR_CODE + 1], now[PAIR_CODE + 1];
+    int before = pair_phones(NULL);
+    if (before == TG_LIMIT_LINK_KEYS_MAX) { c->note = "Too many phones: forget them first"; c->failed = 1; return 0; }
+    if (pair_start(code) < 0) {
+        tgc_log('E', "settings", "cannot start pairing: %s", strerror(errno));
+        c->note = "Cannot pair now"; c->failed = 1;
+        return 0;
+    }
+    char title[PAIR_CODE + 2];
+    snprintf(title, sizeof title, "%.4s-%.4s", code, code + 4);
+    tg_ui_message(ui, title, "Enter this code in the phone app. BACK cancels.");
+    tg_ui_present(ui);
+    int key = TG_UI_NONE;
+    while (key == TG_UI_NONE && pair_code(now) && !strcmp(now, code)) key = tg_ui_key(ui, 500);
+    pair_stop();
+    int n = pair_phones(all);
+    if (n > before) { snprintf(c->paired, sizeof c->paired, "Paired with %s", all[n - 1].name); c->note = c->paired; }
+    else if (key == TG_UI_NONE) { c->note = "Not paired: the code ended"; c->failed = 1; }
+    return key == TG_UI_EXIT;
+}
+
 static int system_key(tg_ui *ui, console_t *c, int i) {
     if (actions[i].action == ACT_NONE) return 0;
     int action = actions[i].action;
+    if (action == ACT_PAIR) return pair_phone_page(ui, c);
     int a = tg_ui_dialog(ui, actions[i].question, actions[i].consequence, actions[i].ok, "Cancel", actions[i].danger);
     if (a != 1) return a < 0;
+    if (action == ACT_FORGET) {
+        c->failed = pair_forget_all() < 0;
+        c->note = c->failed ? "Not forgotten" : "Phones forgotten";
+        return 0;
+    }
     if (action == ACT_REBOOT || action == ACT_POWER_OFF) {
         int off = action == ACT_POWER_OFF;
         if (tgc_power_request(off) == 0) c->action = action;

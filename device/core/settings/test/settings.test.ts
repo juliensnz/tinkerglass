@@ -22,10 +22,11 @@ const BIN = join(TMP, "tinkerglass_settings");
 before(() => {
   const common = [
     "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
-    "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
+    "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"), "-I", join(REPO, "device/core/link"),
   ];
   for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
-    execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src), join(REPO, "device/lib/ui/ui.c"),
+    execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src),
+      join(REPO, "device/core/link/pairing.c"), join(REPO, "device/core/link/crypto.c"), join(REPO, "device/lib/ui/ui.c"),
       join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
   }
 });
@@ -329,10 +330,10 @@ test("System: groups actions and shows a distinct icon for each", () => {
   const r = root();
   const items = last(r, SYSTEM).items;
   assert.deepEqual(items.map((i) => i.label),
-    ["Reboot", "Power off", "TINKERGLASS", "Stop until reboot", "Turn off permanently"]);
+    ["Reboot", "Power off", "TINKERGLASS", "Stop until reboot", "Turn off permanently", "PHONES", "Pair a phone", "Forget all phones"]);
   const actionIcons = items.filter((i) => i.icon);
-  assert.equal(actionIcons.length, 4);
-  assert.equal(new Set(actionIcons.map((i) => i.icon)).size, 4);
+  assert.equal(actionIcons.length, 6);
+  assert.equal(new Set(actionIcons.map((i) => i.icon)).size, 6);
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, SYSTEM, join(dir, "f-%02d.ppm"));
   assert.ok(count(lastFrame(dir, "f-"), 716, 361, 744, 389, [0xff, 0x6b, 0x6b]) > 0, "reboot icon is visible");
@@ -354,6 +355,46 @@ test("Power off asks first, then requests power-off from the running session", a
     holder.stdin.end("stop\n");
     await new Promise((resolve) => holder.once("exit", resolve));
   }
+});
+
+test("Pair a phone shows a new code while it is open and says who paired; Back ends the code", async () => {
+  const r = root();
+  const dir = join(r, "data/tinkerglass"), code = join(dir, "run/link/pair"), keys = join(dir, "state/link.keys");
+  for (const d of ["run/link", "state"]) mkdirSync(join(dir, d), { recursive: true });
+  const PAIR = `${SYSTEM},DOWN,DOWN,DOWN,DOWN,OK`;
+  const frames = mkdtempSync(join(TMP, "pair-"));
+  run(r, `${PAIR},BACK,BACK,BACK`, join(frames, "f-%02d.ppm"));
+  assert.ok(!existsSync(code) && !existsSync(keys));
+  // a phone pairs while the page is open
+  rmSync(remember(r), { force: true });
+  const said = join(frames, "said.txt");
+  const p = spawn(BIN, [], { env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: "-", TG_UI_TEXT: said, TG_UI_FONTS: join(REPO, "device/lib/ui/font") }, stdio: ["pipe", "ignore", "ignore"] });
+  const done = new Promise((ok) => p.once("exit", ok));
+  try {
+    p.stdin!.write(PAIR.replaceAll(",", "\n") + "\n");
+    for (let i = 0; i < 300 && !existsSync(code); i++) await new Promise((ok) => setTimeout(ok, 10));
+    assert.match(readFileSync(code, "utf8"), /^[A-HJ-NP-Z2-9]{8} \d+\n$/);
+    assert.equal(statSync(code).mode & 0o777, 0o600);
+    writeFileSync(keys, `${"0".repeat(16)} ${"1".repeat(64)} My phone\n`);
+    rmSync(code);
+    await new Promise((ok) => setTimeout(ok, 700));
+    p.stdin!.write("BACK\nBACK\n");                // the page closed by itself: these leave the console
+    await done;
+    assert.equal(p.exitCode, 0);
+  } finally { p.kill(); }
+  assert.match(readFileSync(said, "utf8"), /Paired with My phone/);
+  assert.ok(existsSync(keys));
+});
+
+test("Forget all phones asks first", () => {
+  const r = root();
+  const keys = join(r, "data/tinkerglass/state/link.keys");
+  mkdirSync(dirname(keys), { recursive: true });
+  writeFileSync(keys, "x\n");
+  run(r, `${SYSTEM},UP,OK,BACK,BACK,BACK`);
+  assert.ok(existsSync(keys));
+  run(r, `${SYSTEM},UP,OK,LEFT,OK,BACK,BACK`);
+  assert.ok(!existsSync(keys));
 });
 
 test("confirmation dialogs do not show navigation hints", () => {
@@ -803,8 +844,8 @@ test("keys: the rail and the content wrap at their ends; Right or OK enters, Lef
 
 test("wrap-around works in System, Home errors, mod pages (skipping non-selectable rows), and single-item lists", () => {
   const r = withMenu();
-  // System: Reboot <-> Turn off permanently, skipping TINKERGLASS header
-  assert.equal(last(r, `${SYSTEM},UP`).items.find((i) => i.sel)?.label, "Turn off permanently");
+  // System: Reboot <-> Forget all phones, skipping the headers
+  assert.equal(last(r, `${SYSTEM},UP`).items.find((i) => i.sel)?.label, "Forget all phones");
   assert.equal(last(r, `${SYSTEM},UP,DOWN`).items.find((i) => i.sel)?.label, "Reboot");
   // Home recent errors: two alerts wrap between each other
   writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"),

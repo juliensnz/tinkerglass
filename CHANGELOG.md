@@ -10,6 +10,7 @@ Newest first.
 
 - core.link 1.2.0: `get_schema` also tells a setting's help text, whether it is a password, and when it is
   shown (`help`, `secret` and `when` of mod.json).
+- core.settings 1.4.0: System has "Pair a phone" and "Forget all phones".
 
 ## 0.4.0 - 2026-12-14
 
