@@ -10,13 +10,10 @@
 #include "crypto.h"
 #include "tgc.h"
 
-static const char ALPHABET[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";   /* without I, O, 0 and 1 */
-
 int pair_start(char code[PAIR_CODE + 1]) {
-    uint8_t r[PAIR_CODE];
-    if (link_random(r, sizeof r) < 0) return -1;
-    for (int i = 0; i < PAIR_CODE; i++) code[i] = ALPHABET[r[i] & 31];
-    code[PAIR_CODE] = 0;
+    uint16_t r;
+    do { if (link_random(&r, sizeof r) < 0) return -1; } while (r >= 60000);   /* every code as likely */
+    snprintf(code, PAIR_CODE + 1, "%04d", r % 10000);
     char p[TGC_PATH_MAX], b[64];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_LINK_PAIR);
     int n = snprintf(b, sizeof b, "%s %lld\n", code, (long long)tgc_mono_ms() + TG_LIMIT_LINK_PAIR_MS);
@@ -27,7 +24,7 @@ int pair_code(char code[PAIR_CODE + 1]) {
     char p[TGC_PATH_MAX], b[64];
     long long until = 0;
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_LINK_PAIR);
-    if (tgc_read(p, b, sizeof b) <= 0 || sscanf(b, "%8s %lld", code, &until) != 2 || strlen(code) != PAIR_CODE) return 0;
+    if (tgc_read(p, b, sizeof b) <= 0 || sscanf(b, "%4s %lld", code, &until) != 2 || strlen(code) != PAIR_CODE) return 0;
     long long left = until - (long long)tgc_mono_ms();
     return left > 0 && left <= TG_LIMIT_LINK_PAIR_MS;
 }

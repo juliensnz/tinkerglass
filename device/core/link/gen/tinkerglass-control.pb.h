@@ -108,7 +108,9 @@ typedef struct _tinkerglass_control_v1_Discard {
 /* Start an app the way a tap in the goggles' menu does (core.menu's launch request: the same
  environment and SELinux domain as the UI), with `args` after the entry's own arguments. The
  server answers once the app is ready (it wrote `ready` with its pid into its run dir), when
- `ready_timeout_ms` is over, or at once after the start with `ready_timeout_ms` 0. */
+ `ready_timeout_ms` is over, or at once after the start with `ready_timeout_ms` 0.
+ Over the network `args` must be empty (else CODE_DENIED), except for Screen Cast's entry, which
+ takes exactly one, "--network" or "--stop". */
 typedef struct _tinkerglass_control_v1_Launch {
     char entry[64]; /* menu entry id, or mod id (its first app entry): "pcdisplay" */
     pb_size_t args_count;

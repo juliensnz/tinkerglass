@@ -683,10 +683,11 @@ its stream, where they are produced and used.
   and a phone is paired or the console shows a code. It binds that link's address, port
   `limits.link_net_port`, and accepts peers of that link's own network only. When the link goes, so do
   the connections. At most `limits.link_net_max` at a time.
-- **Pairing**: More → tinkerglass → System → Pair a phone shows a random 8-character code (40 bits) for
-  `limits.link_pair_ms`. The key for the pairing handshake is PBKDF2 of it over both nonces
-  (`limits.link_pair_rounds`), so that trying every code against a recorded pairing takes 2^40 times that work. It works once and ends after `limits.link_pair_tries` wrong proofs, or when
-  the page closes. The phone proves the code, gives its name, and gets an id and a random 256-bit key of its own
+- **Pairing**: More → tinkerglass → System → Pair a phone shows a random 4-digit code for
+  `limits.link_pair_ms`. The key for the pairing handshake comes from a key exchange made for short codes
+  (`pake.c`: CPace on X25519), so a recorded pairing tells nothing about the code: the only way to try one is to
+  ask the goggles. They end the code after `limits.link_pair_tries` wrong ones (5 of 10,000), so there is no
+  wait between tries. It works once, and also ends when the page closes. The phone proves the code, gives its name, and gets an id and a random 256-bit key of its own
   (`state/link.keys`, mode 0600, at most `limits.link_keys_max`). "Forget all phones" removes them and cuts
   off their connections. The page also says how to get onto the link that is up (its state file, `netstate.c`):
   the hotspot's name and password, or the joined network's name and the goggles' address, never that
@@ -704,7 +705,7 @@ its stream, where they are produced and used.
 - **On the wire**: mutual proof of the key (HMAC-SHA256 over both nonces), then ChaCha20-Poly1305 records
   that carry the usual frames. The exact bytes are at the top of
   [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto). The hotspot's default password
-  is public, so nothing relies on the Wi-Fi being private. No forward secrecy: someone who records the traffic
+  is public, so nothing relies on the Wi-Fi being private. No forward secrecy after the pairing: someone who records the traffic
   and later gets the key can read it.
 - **What a phone may do** (`net_allows` in `link.c`, a list of what is allowed): launch, status, settings,
   schema, reload, power, and the status and config events. No files, shell, install, start, stop, USB or log.
