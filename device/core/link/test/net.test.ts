@@ -4,15 +4,17 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createSocket, type Socket } from "node:dgram";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { device } from "../../../../host/core/src/contract.ts";
 import { ClientMessage, Code, ControlLink, FrameReader, LinkError, PROTOCOL, Role, ServerMessage, Topic, frame, type LinkEvent } from "../../../../host/core/src/link.ts";
 import { killAll, tmpDir } from "../../../../host/leftovers.ts";
-import { linuxC } from "../../../../host/testing.ts";
+import { ccSanitized, linuxC } from "../../../../host/testing.ts";
 import { MEM_B, buildHostLink, fakeMem } from "../../../runtime/tgd/test/hostbuild.ts";
 import { readyLine, socketPipe } from "../../../../host/cli/src/adb.ts";
+import { T, TOP, a, decode, encode, srv, txt, wire, type Packet, type Rr } from "./dns.ts";
 import { PORT, Refused, pair, secure, type Phone } from "./netclient.ts";
 
 const { after, afterEach, before, describe, test } = linuxC;
@@ -320,5 +322,278 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     assert.ok(Date.now() - t0 < 2500, "it ends in time");
     await until(() => /the session stops or restarts/.test(JSON.stringify(events)), "the Closing event");
     assert.equal((await l2.getConfig("demo").catch((e: LinkError) => e)) instanceof Error, true);
+  });
+});
+
+const SERVICE = ["_tinkerglass", "_tcp", "local"], META = ["_services", "_dns-sd", "_udp", "local"];
+const { port: MDNS, group: GROUP } = device.mdns;
+
+/** Something on the network that speaks mDNS. On 127.0.0.1 it hears the group; on another loopback address, or another
+ *  port, only what is sent to it alone (so that the goggles' socket and its own do not share an address). */
+class Peer {
+  readonly got: Packet[] = [];
+  readonly raw: Buffer[] = [];
+  readonly sock: Socket;
+  private constructor(sock: Socket) {
+    this.sock = sock;
+    sock.on("message", (b, from) => {
+      if (from.address !== HOST || from.port !== MDNS || sent.has(b.toString("latin1")) || !(b.readUInt16BE(2) & 0x8000)) return;
+      this.raw.push(b);
+      this.got.push(decode(b));
+    });
+  }
+  static async open(address = "0.0.0.0", port = MDNS): Promise<Peer> {
+    const sock = createSocket({ type: "udp4", reuseAddr: true });
+    await new Promise<void>((ok, fail) => { sock.once("error", fail); sock.bind(port, address, ok); });
+    if (address === "0.0.0.0") sock.addMembership(GROUP, HOST);
+    sock.setMulticastInterface(HOST);
+    const p = new Peer(sock);
+    peers.push(p);
+    return p;
+  }
+  send(b: Buffer) { sent.add(b.toString("latin1")); return new Promise<void>((ok, fail) => this.sock.send(b, MDNS, GROUP, (e) => (e ? fail(e) : ok()))); }
+  ask(...questions: [string[], number, number?][]) { return this.send(encode({ questions: questions.map(([name, type, cls]) => ({ name, type, cls })) })); }
+  /** The first packet from now on, or from the start with `all`, that `f` picks. */
+  async next(f: (p: Packet) => boolean, what: string, ms = 3000): Promise<Packet> {
+    await until(() => this.got.some(f), what, ms);
+    const i = this.got.findIndex(f);
+    return this.got.splice(0, i + 1).at(-1)!;
+  }
+}
+let peers: Peer[] = [];
+const sent = new Set<string>();                    // what peers sent: they hear each other, and themselves
+afterEach(() => { for (const p of peers) p.sock.close(); peers = []; sent.clear(); });
+const stopped = (p: ChildProcess) => { const gone = new Promise((ok) => p.once("exit", ok)); p.kill("SIGTERM"); return gone; };
+
+const all = (p: Packet) => [...p.answers, ...p.additional];
+const has = (type: number, ttl?: number) => (p: Packet) => p.answers.some((r) => r.type === type && (ttl === undefined || r.ttl === ttl));
+const announced = (p: Packet) => p.answers.length === 4 && p.answers.every((r) => r.ttl > 0);
+const idOf = (r: Root) => readFileSync(join(dirname(r.keys), "link.id"), "utf8").trim();
+const show = (r: Rr) => [r.name.join("."), r.type, r.cls, r.ttl, r.data.toString("hex")];
+
+/** The goggles' records, as the contract with the phone apps has them. */
+function expected(id: string, instance = `tinkerglass ${id.slice(0, 4)}`, host = `tinkerglass-${id.slice(0, 4)}`): Rr[] {
+  const inst = [instance, ...SERVICE], h = [host, "local"];
+  return [
+    { name: SERVICE, type: T.PTR, cls: 1, ttl: 4500, data: wire(inst) },
+    { name: inst, type: T.SRV, cls: 1 | TOP, ttl: 120, data: srv(PORT, h) },
+    { name: inst, type: T.TXT, cls: 1 | TOP, ttl: 4500, data: txt("txtvers=1", `id=${id}`) },
+    { name: h, type: T.A, cls: 1 | TOP, ttl: 120, data: a(HOST) },
+  ];
+}
+/** The goggles with a phone paired, announced. */
+async function onAir(r = makeRoot()): Promise<{ r: Root; id: string; peer: Peer; server: ChildProcess; net: ChildProcess }> {
+  writeFileSync(r.keys, `${"0".repeat(16)} ${"1".repeat(64)} My phone\n`);
+  const peer = await Peer.open(), server = await startLink(r), net = networkUp(r);
+  await peer.next(announced, "the announcement");
+  return { r, id: idOf(r), peer, server, net };
+}
+
+describe("finding the goggles (Bonjour)", { timeout: 90_000 }, () => {
+  test("announced twice with the contract's names, data and lifetimes, only while the listener is open", async () => {
+    const r = makeRoot();
+    const peer = await Peer.open();
+    const server = await startLink(r);
+    const net = networkUp(r);
+    await sleep(1800);
+    assert.equal(peer.got.length, 0, "nobody paired, no code: nothing listens, nothing is said");
+    assert.equal(existsSync(join(dirname(r.keys), "link.id")), false);
+    showCode(r);
+    const first = await peer.next(announced, "the announcement"), id = idOf(r);
+    assert.match(id, /^[0-9a-f]{16}$/);
+    assert.deepEqual(first.answers.map(show), expected(id).map(show));
+    assert.equal(first.flags, 0x8400);
+    assert.equal(first.id, 0);
+    assert.deepEqual((await peer.next(announced, "the second one")).answers.map(show), expected(id).map(show));
+    assert.ok(await open());
+    const p = await pair(HOST, CODE, "My phone");
+    assert.notEqual(Buffer.from(p.id).toString("hex"), id, "not a pairing id");
+    const text = Buffer.concat(peer.raw).toString("latin1");
+    assert.doesNotMatch(text, /My phone|wifi|hotspot/);
+    // the link goes: goodbye
+    net.kill("SIGKILL");
+    const bye = await peer.next(has(T.PTR, 0), "the goodbye");
+    assert.deepEqual(bye.answers.map(show), expected(id).map((x) => show({ ...x, ttl: 0 })));
+    await until(async () => !(await open()), "the listener to close");
+    await peer.ask([SERVICE, T.PTR]);
+    await sleep(400);
+    assert.equal(peer.got.length, 0, "silent without the listener");
+    // and comes back, with the same id; a clean stop says goodbye too
+    networkUp(r);
+    assert.deepEqual((await peer.next(announced, "a new announcement")).answers.map(show), expected(id).map(show));
+    await stopped(server);
+    await peer.next(has(T.PTR, 0), "the goodbye at the stop");
+    await startLink(r);
+    assert.deepEqual((await peer.next(announced, "the next session's")).answers.map(show), expected(id).map(show), "the id survives a restart");
+    rmSync(r.keys);                                // "Forget all phones", and no code is shown
+    await peer.next(has(T.PTR, 0), "the goodbye after the last phone");
+  });
+
+  test("answers PTR, SRV, TXT, A and the list of services; not what the phone knows, nor other names", async () => {
+    const { id, peer } = await onAir();
+    const [ptr, service, text, address] = expected(id);
+    await peer.next(announced, "the second announcement");
+    await sleep(1050);                             // a record is multicast at most once a second
+    await peer.ask([SERVICE, T.PTR]);
+    let p = await peer.next(has(T.PTR), "PTR");
+    assert.deepEqual([p.answers.map(show), p.additional.map(show)], [[show(ptr)], [service, text, address].map(show)]);
+    await sleep(1050);
+    await peer.ask([["TINKERGLASS " + id.slice(0, 4).toUpperCase(), "_TinkerGlass", "_TCP", "Local"], T.SRV]);
+    p = await peer.next(has(T.SRV), "SRV, whatever the case");
+    assert.deepEqual([p.answers.map(show), p.additional.map(show)], [[show(service)], [show(address)]]);
+    await peer.ask([text.name, T.TXT]);
+    assert.deepEqual((await peer.next(has(T.TXT), "TXT")).answers.map(show), [show(text)]);
+    await sleep(1050);
+    await peer.ask([address.name, T.A]);
+    assert.deepEqual((await peer.next(has(T.A), "A")).answers.map(show), [show(address)]);
+    await peer.ask([META, T.PTR]);
+    p = await peer.next(has(T.PTR), "the list of services");
+    assert.deepEqual(p.answers.map(show), [show({ name: META, type: T.PTR, cls: 1, ttl: 4500, data: wire(SERVICE) })]);
+    await sleep(1050);
+    await peer.ask([["_http", "_tcp", "local"], T.PTR], [["other", "local"], T.A], [address.name, 28], [SERVICE, T.PTR, 3]);
+    await peer.send(encode({ questions: [{ name: SERVICE, type: T.PTR }], answers: [ptr] }));
+    await peer.send(encode({ flags: 0x2800, questions: [{ name: SERVICE, type: T.PTR }] }));
+    await sleep(500);
+    assert.equal(peer.got.length, 0);
+    await peer.send(encode({ questions: [{ name: SERVICE, type: T.PTR }], answers: [{ ...ptr, ttl: 100 }] }));
+    await peer.next(has(T.PTR), "an answer where what it knows is about to expire");
+  });
+
+  test("answers alone to who asks for it; a plain DNS client gets its question back and short lifetimes; one packet a second to all", async () => {
+    const { id, peer } = await onAir();
+    const [ptr, service, text, address] = expected(id);
+    await peer.next(announced, "the second announcement");
+    const alone = await Peer.open("127.0.0.2"), plain = await Peer.open("127.0.0.3", 0);
+    peer.got.length = 0;
+    await alone.ask([SERVICE, T.PTR, 1 | TOP]);
+    const p = await alone.next(has(T.PTR), "a unicast answer");
+    assert.deepEqual(all(p).map(show), [ptr, service, text, address].map(show));
+    await plain.send(encode({ id: 0x1234, flags: 0x0100, questions: [{ name: SERVICE, type: T.PTR }] }));
+    const q = await plain.next(has(T.PTR), "an answer for a plain client");
+    assert.equal(q.id, 0x1234);
+    assert.deepEqual(q.questions, [{ name: SERVICE, type: T.PTR, cls: 1 }]);
+    assert.deepEqual(all(q).map(show), [ptr, service, text, address].map((r) => show({ ...r, cls: 1, ttl: 10 })));
+    await sleep(300);
+    assert.equal(peer.got.length, 0, "neither went to everyone");
+    await alone.ask([META, T.PTR, 1 | TOP]);
+    await peer.next(has(T.PTR), "a record nobody heard lately goes to everyone");
+    await sleep(1050);
+    for (let i = 0; i < 300; i++) { await peer.ask([SERVICE, T.PTR], [address.name, T.A]); if (i % 10 === 0) await sleep(50); }
+    await sleep(200);
+    assert.ok(peer.got.length >= 1 && peer.got.length <= 4, `${peer.got.length} answers to 300 questions in 1.5 s`);
+    for (const b of [...peer.raw, ...alone.raw, ...plain.raw]) assert.ok(b.length <= 512, `${b.length} bytes`);
+  });
+
+  test("a name that is taken: another one, for the instance and for the host; a later conflict is asked about again", async () => {
+    const r = makeRoot();
+    writeFileSync(join(dirname(r.keys), "link.id"), "cafe0123456789ab\n");
+    const id = "cafe0123456789ab", [, service, , address] = expected(id);
+    writeFileSync(r.keys, `${"0".repeat(16)} ${"1".repeat(64)} My phone\n`);
+    const peer = await Peer.open();
+    // other goggles hold both names: they answer the probe
+    let defend = true, probes = 0;
+    peer.sock.on("message", (b) => {
+      if (sent.has(b.toString("latin1")) || b.readUInt16BE(2) & 0x8000) return;
+      const p = decode(b);
+      if (!p.authority.length) return;
+      probes++;
+      if (defend && p.questions.some((q) => q.name.join() === service.name.join()))
+        void peer.send(encode({ flags: 0x8400, answers: [{ ...service, data: srv(PORT, ["elsewhere", "local"]) }, { ...address, data: a("127.0.0.9") }] }));
+    });
+    const server = await startLink(r);
+    networkUp(r);
+    const second = expected(id, "tinkerglass cafe (2)", "tinkerglass-cafe-2");
+    assert.deepEqual((await peer.next(announced, "the announcement")).answers.map(show), second.map(show));
+    assert.ok(probes >= 4, "one for the taken name, three for the next");
+    assert.match(log(r), /bonjour: the name is taken/);
+    // after that: someone claims the new host name for another address. It asks again, and keeps it if nobody answers.
+    await peer.next(announced, "the second announcement");
+    probes = 0;
+    await peer.send(encode({ flags: 0x8400, answers: [{ ...second[3], data: a("127.0.0.9") }] }));
+    assert.deepEqual((await peer.next(announced, "the announcement after asking")).answers.map(show), second.map(show));
+    assert.equal(probes, 3);
+    // a goodbye, our own data and another type are no conflict
+    probes = 0;
+    await peer.send(encode({ flags: 0x8400, answers: [{ ...second[3], ttl: 0, data: a("127.0.0.9") }, second[1], { ...second[3], type: 28, data: Buffer.alloc(16) }] }));
+    await sleep(600);
+    assert.equal(probes, 0);
+    await stopped(server);
+    await peer.next(has(T.PTR, 0), "the goodbye");
+    // two ask for the same name at once: the later address keeps it, the earlier asks again a second later
+    defend = false;
+    for (const [rival, wins] of [["127.0.0.0", true], ["127.0.0.200", false]] as const) {
+      const mine = expected(id);
+      let at = 0;
+      const rivalAsks = (b: Buffer) => {
+        if (sent.has(b.toString("latin1")) || b.readUInt16BE(2) & 0x8000 || at) return;
+        at = Date.now();
+        void peer.send(encode({ questions: [{ name: address.name, type: T.ANY }], authority: [{ ...address, data: a(rival) }] }));
+      };
+      peer.sock.on("message", rivalAsks);
+      const s = await startLink(r);
+      assert.deepEqual((await peer.next(announced, "the announcement", 5000)).answers.map(show), mine.map(show));
+      assert.equal(Date.now() - at < 1000, wins, `${Date.now() - at} ms after ${rival} asked`);
+      peer.sock.off("message", rivalAsks);
+      await stopped(s);
+      await peer.next(has(T.PTR, 0), "the goodbye");
+    }
+  });
+
+  test("truncated, looping, oversized and random packets change nothing", async () => {
+    const { r, id, peer, server } = await onAir();
+    await peer.next(announced, "the second announcement");
+    const head = (...n: number[]) => Buffer.from([0, 0, 0, 0, ...n.flatMap((x) => [x >> 8, x & 255])]);
+    const tail = Buffer.from([0, 12, 0, 1]), good = encode({ questions: [{ name: SERVICE, type: T.PTR }] });
+    const bad: Buffer[] = [
+      Buffer.alloc(0), Buffer.alloc(11), Buffer.alloc(12, 0xff),
+      ...Array.from({ length: good.length - 1 }, (_, i) => good.subarray(0, i + 1)),
+      Buffer.concat([head(1, 0, 0, 0), Buffer.from([0xc0, 12]), tail]),                         // itself
+      Buffer.concat([head(1, 0, 0, 0), Buffer.from([0xc0, 14, 0xc0, 12]), tail]),               // each other
+      Buffer.concat([head(1, 0, 0, 0), Buffer.from([1, 0x61, 0xc0, 12]), tail]),                // a name that grows
+      Buffer.concat([head(1, 0, 0, 0), Buffer.from([0xff, 0xff]), tail]),                       // past the end
+      Buffer.concat([head(1, 0, 0, 0), Buffer.from([0x40, 0x61, 0]), tail]),                    // no such label
+      Buffer.concat([head(1, 0, 0, 0), ...Array.from({ length: 5 }, () => Buffer.concat([Buffer.from([63]), Buffer.alloc(63, 0x61)])), Buffer.from([0]), tail]),
+      Buffer.concat([head(65535, 65535, 65535, 65535), wire(SERVICE), tail]),
+      encode({ flags: 0x8400, answers: [{ ...expected(id)[1], data: Buffer.from([0, 0, 0]) }] }),
+      Buffer.concat([good, randomBytes(9000)]),                                                 // longer than any may be
+    ];
+    for (const b of bad) await peer.send(b);
+    for (let i = 0; i < 3000; i++) {
+      const b = i % 2 ? randomBytes(i % 200) : Buffer.from(encode({ flags: i % 4 ? 0x8400 : 0, questions: [{ name: SERVICE, type: T.PTR }], answers: expected(id) }));
+      if (!(i % 2)) for (let k = 0; k < 4; k++) b[12 + Math.floor(Math.random() * (b.length - 12))] = Math.random() * 256;
+      await peer.send(b);
+      if (i % 16 === 0) await sleep(5);
+    }
+    assert.equal(server.exitCode, null);
+    await until(async () => { await peer.ask([SERVICE, T.PTR]); await sleep(300); return peer.got.some((p) => p.answers.some((x) => x.name.join() === SERVICE.join())); }, "an answer after all that", 15_000);
+    assert.equal(await open(), true);
+    assert.equal(idOf(r), id);
+  });
+
+  test("the parser alone, with damaged packets", () => {
+    const bin = join(BIN, "mdns_driver"), link = join(REPO, "device/core/link");
+    ccSanitized(bin, join(link, "test/mdns_driver.c"), ["-DTG_HOST", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-Wno-unused-function", "-Wno-format-truncation", "-std=gnu11",
+      "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), join(link, "crypto.c"), join(REPO, "device/runtime/common/tgc.c")]);
+    const said = /conflicts (\d+) answers (\d+)/.exec(execFileSync(bin, ["200000", String(1 + Math.floor(Math.random() * 1e9))], { encoding: "utf8" }))!;
+    assert.ok(Number(said[1]) > 100 && Number(said[2]) > 100, `packets that still count: ${said[0]}`);
+  });
+
+  test("without Bonjour the goggles still serve phones, and say why once", async () => {
+    const holder = createSocket({ type: "udp4" });            // another program has the port for itself
+    await new Promise<void>((ok) => { holder.bind({ port: MDNS, exclusive: true }, ok); });
+    try {
+      const r = makeRoot();
+      await startLink(r);
+      let net = networkUp(r);
+      const l = await phone(await paired(r));
+      await l.status();
+      await l.close();
+      net.kill("SIGKILL");
+      await until(async () => !(await open()), "the listener to close");
+      net = networkUp(r);
+      await listening();
+      assert.equal(log(r).match(/bonjour: /g)?.length, 1);
+      assert.match(log(r), / W .*bonjour: phones have to be told the address: Address already in use/);
+    } finally { holder.close(); }
   });
 });

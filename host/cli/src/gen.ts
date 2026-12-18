@@ -104,7 +104,7 @@ export function genHeader(): string {
     }
   }
   L.push("");
-  for (const [prefix, block] of [["TG_CAST_NET", device.screencast_net], ["TG_NETWORK", device.network]] as const) {
+  for (const [prefix, block] of [["TG_CAST_NET", device.screencast_net], ["TG_MDNS", device.mdns], ["TG_NETWORK", device.network]] as const) {
     for (const [k, v] of Object.entries(block)) {
       if (!k.startsWith("$")) L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
     }

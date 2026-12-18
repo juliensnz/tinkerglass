@@ -100,6 +100,7 @@
 #define TG_FILE_LINK_LOCK "link/link.lock"
 #define TG_FILE_LINK_PAIR "link/pair"
 #define TG_FILE_LINK_KEYS "link.keys"
+#define TG_FILE_LINK_ID "link.id"
 #define TG_FILE_NETWORK_STATE "network/network.state"
 #define TG_FILE_APP_READY "ready"
 
@@ -293,6 +294,12 @@
 #define TG_CAST_NET_DISCOVERY_PER_S 16
 #define TG_CAST_NET_DISCOVERY_BATCH 32
 #define TG_CAST_NET_LOG_LINES_PER_MIN 60
+#define TG_MDNS_SERVICE "_tinkerglass._tcp"
+#define TG_MDNS_NAME "tinkerglass"
+#define TG_MDNS_PORT 5353
+#define TG_MDNS_GROUP "224.0.0.251"
+#define TG_MDNS_TTL_S 4500
+#define TG_MDNS_HOST_TTL_S 120
 #define TG_NETWORK_MOD "network"
 #define TG_NETWORK_BIN "mods/network/bin/network"
 #define TG_NETWORK_HOLD_POLL_MS 1000

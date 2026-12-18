@@ -8,7 +8,7 @@
   "build": {
     "bins": {
       "tinkerglass_link": {
-        "src": ["link.c", "net.c", "netstate.c", "pairing.c", "crypto.c", "gen/tinkerglass-control.pb.c", "../../runtime/common/tgc.c",
+        "src": ["link.c", "net.c", "netstate.c", "mdns.c", "pairing.c", "crypto.c", "gen/tinkerglass-control.pb.c", "../../runtime/common/tgc.c",
           "../../runtime/tgd/state.c", "../../runtime/tgd/index.c", "../../runtime/tgd/plat.c",
           "../../runtime/tgd/tree.c", "../../runtime/tgd/boot.c", "../../runtime/tgd/usb.c",
           "../../runtime/tgd/selinux.c"],

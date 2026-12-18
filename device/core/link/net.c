@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "crypto.h"
+#include "mdns.h"
 #include "netstate.h"
 #include "pairing.h"
 #include "tgc.h"
@@ -375,11 +376,12 @@ static void *listen_thread(void *arg) {
     (void)arg;
     block_signals();
     int ls = -1, said = 0;
-    in_addr_t on = INADDR_ANY;
+    in_addr_t on = INADDR_ANY, want = INADDR_ANY;
+    int64_t looked = 0;
     while (!atomic_load(&g_stop)) {
-        in_addr_t want = wanted();
+        if (ls < 0 || tgc_mono_ms() - looked >= 500) { want = wanted(); looked = tgc_mono_ms(); }   /* not for each Bonjour packet */
         if (want != on) {
-            if (ls >= 0) { close(ls); ls = -1; atomic_fetch_add(&g_drop, 1); g_srv.log('I', "network: closed"); }
+            if (ls >= 0) { mdns_stop(); close(ls); ls = -1; atomic_fetch_add(&g_drop, 1); g_srv.log('I', "network: closed"); }
             on = INADDR_ANY;
             said = want == INADDR_ANY ? 0 : said;
             if (want != INADDR_ANY && (ls = listen_on(want)) >= 0) {
@@ -387,12 +389,15 @@ static void *listen_thread(void *arg) {
                 on = want;
                 said = 0;
                 g_srv.log('I', "network: serving paired phones on %s:%d", inet_ntop(AF_INET, &want, b, sizeof b), TG_LIMIT_LINK_NET_PORT);
+                mdns_start((struct in_addr){ want }, g_srv.log);
             } else if (want != INADDR_ANY && !said++) g_srv.log('W', "network: cannot listen: %s", strerror(errno));
         }
         if (ls < 0) { tgc_sleep_ms(500); continue; }
-        struct pollfd pf = { .fd = ls, .events = POLLIN };
-        if (poll(&pf, 1, 500) > 0) accept_one(ls, on);
+        struct pollfd pf[2] = { { .fd = ls, .events = POLLIN }, { .fd = mdns_fd(), .events = POLLIN } };
+        if (poll(pf, 2, mdns_wait_ms(500)) > 0 && pf[0].revents) accept_one(ls, on);
+        mdns_run();
     }
+    mdns_stop();
     if (ls >= 0) close(ls);
     atomic_store(&g_running, 0);
     return NULL;
