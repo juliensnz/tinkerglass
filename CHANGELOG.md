@@ -9,6 +9,7 @@ Newest first.
 ### Added
 
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
+- Web app: the browser asks for confirmation before the tab is closed or left while an operation runs on the goggles.
 
 ### Changed
 
