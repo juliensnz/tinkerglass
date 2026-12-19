@@ -407,9 +407,9 @@ test("a setting shows only while its when holds, as edited on the page; the focu
   const text = settingsText(bundle(network));
   assert.match(text, /^int\tnetwork\tchannel\t.*\nlive\tnetwork\tchannel\nwhen\tnetwork\tchannel\tmode\thotspot\nwhen\tnetwork\tchannel\thotspot_5g\t0\n/m);
   assert.match(text, /^when\tnetwork\tssid\tmode\tjoin$/m);
-  // the rows that take keys: the status card and the strings set in the web app are around them
+  // the rows that take keys: the status card, the phones and the strings set in the web app are around them
   const rows = (keys: string) => last(root(undefined, bundle(network)), keys).items
-    .filter((i) => i.kind !== K.HERO && i.kind !== K.HEADER && i.kind !== K.ROW).map((i) => (i.sel ? "*" : "") + i.label);
+    .filter((i) => i.kind !== K.HERO && i.kind !== K.HEADER && i.kind !== K.ROW && i.kind !== K.ACTION).map((i) => (i.sel ? "*" : "") + i.label);
   assert.match(of(last(root(undefined, bundle(network)), RAIL), K.SUBMENU)[0].detail, /^Mode hotspot  ·  5 GHz hotspot on$/);
   // a stored value that is no longer an option (the hotspot was stored as ap) reads as the default
   const old = root(undefined, bundle(network));
@@ -430,10 +430,10 @@ test("System: groups actions and shows a distinct icon for each", () => {
   const r = root();
   const items = last(r, SYSTEM).items;
   assert.deepEqual(items.map((i) => i.label),
-    ["Reboot", "Power off", "TINKERGLASS", "Stop until reboot", "Turn off permanently", "PHONES", "Pair a phone", "Forget all phones"]);
+    ["Reboot", "Power off", "TINKERGLASS", "Stop until reboot", "Turn off permanently"]);
   const actionIcons = items.filter((i) => i.icon);
-  assert.equal(actionIcons.length, 6);
-  assert.equal(new Set(actionIcons.map((i) => i.icon)).size, 6);
+  assert.equal(actionIcons.length, 4);
+  assert.equal(new Set(actionIcons.map((i) => i.icon)).size, 4);
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, SYSTEM, join(dir, "f-%02d.ppm"));
   assert.ok(count(lastFrame(dir, "f-"), 716, 361, 744, 389, [0xff, 0x6b, 0x6b]) > 0, "reboot icon is visible");
@@ -457,7 +457,8 @@ test("Power off asks first, then requests power-off from the running session", a
   }
 });
 
-const PAIR = `${SYSTEM},DOWN,DOWN,DOWN,DOWN,OK`;
+const FORGET = `${RAIL},OK,UP`;       // the last row of the Network page that takes keys
+const PAIR = `${FORGET},UP,OK`;
 const realNetwork = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/network/mod.json"), "utf8")));
 
 /** A root with the Network mod's settings, where its link can be up. */
@@ -483,7 +484,7 @@ function networkUp(p: PairRoot, mode: "hotspot" | "join", ssid: string, address 
 /** The pages the console showed while a phone could pair: what was drawn, and the last frame. */
 function pairPage(p: PairRoot) {
   const dir = mkdtempSync(join(process.env.TG_FRAMES ?? TMP, "pair-")), said = join(dir, "said.txt");
-  run(p.r, `${PAIR},BACK,BACK,BACK`, join(dir, "f-%02d.ppm"), false, said);
+  run(p.r, `${PAIR},BACK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"), false, said);
   const text = readFileSync(said, "utf8");
   const pages = text.split("\n").reduce<{ title: string; big: string; text: string; lines: Record<string, string> }[]>((all, l) => {
     const [what, a, b] = l.split("\t");
@@ -531,9 +532,13 @@ test("Pair a phone, joined network: its name and the goggles' address, its passw
     const { pages, text } = pairPage(p);
     assert.match(pages[0].big, CODE);
     assert.deepEqual(pages[0].lines, { "Wi-Fi": "home", "Goggles' address": "192.168.68.70" });
-    const everything = [text, logged(p), ...readdirSync(join(p.dir, "run"), { recursive: true, withFileTypes: true })
+    const files = [logged(p), ...readdirSync(join(p.dir, "run"), { recursive: true, withFileTypes: true })
       .filter((f) => f.isFile()).map((f) => readFileSync(join(f.parentPath, f.name), "latin1"))].join("\n");
-    assert.doesNotMatch(everything, /joined-secret|hotspot-secret/);
+    assert.doesNotMatch(text + files, /joined-secret/);
+    // the Network page around it shows the hotspot's password
+    const pairing = text.slice(text.indexOf("\ncopy\t") + 1).split("\nscreen\t")[0];
+    assert.match(pairing, /^copy\tPair a phone\t/);
+    assert.doesNotMatch(pairing + files, /hotspot-secret/);
   } finally { await net.down(); }
 });
 
@@ -605,25 +610,45 @@ test("Pair a phone follows the link while it is open, and says who paired", asyn
     nets[1].write("home", "10.0.0.8");
     await shows("10.0.0.8");
     assert.equal(readFileSync(p.code, "utf8"), second, "another address, the same code");
-    writeFileSync(p.keys, `${"0".repeat(16)} ${"1".repeat(64)} My phone\n`);
+    writeFileSync(p.keys, PHONE);
     rmSync(p.code);
     await shows("Paired with My phone");
-    app.stdin!.write("BACK\nBACK\n");               // the page closed by itself: these leave the console
+    app.stdin!.write("BACK\nBACK\nBACK\n");         // the page closed by itself: these leave the console
     await done;
     assert.equal(app.exitCode, 0);
   } finally { app.kill(); await Promise.all(nets.map((n) => n.down())); }
   assert.ok(existsSync(p.keys));
 });
 
+const PHONE = `${"0".repeat(16)} ${"1".repeat(64)} My phone\n`;
+
+test("the phones are on the Network page, above what the web app sets, and not on System", () => {
+  const p = pairRoot();
+  writeFileSync(p.keys, PHONE);
+  const labels = last(p.r, `${RAIL},OK`).items.map((i) => i.label), at = labels.indexOf("PHONES");
+  assert.deepEqual(labels.slice(at, at + 4), ["PHONES", "Pair a phone", "Forget all phones", "SET IN THE WEB APP"]);
+  assert.ok(!last(p.r, SYSTEM).items.some((i) => i.label === "PHONES"));
+  assert.ok(!last(root(), `${RAIL},OK`).items.some((i) => i.label === "PHONES"), "no other mod's page has them");
+});
+
 test("Forget all phones asks first", () => {
-  const r = root();
-  const keys = join(r, "data/tinkerglass/state/link.keys");
+  const p = pairRoot();
+  writeFileSync(p.keys, PHONE);
+  run(p.r, `${FORGET},OK,BACK,BACK,BACK,BACK`);
+  assert.ok(existsSync(p.keys));
+  run(p.r, `${FORGET},OK,LEFT,OK,BACK,BACK,BACK`);
+  assert.ok(!existsSync(p.keys));
+});
+
+test("without the Network mod, System forgets the phones that are still paired, and then drops the row", () => {
+  const r = root(), keys = join(r, "data/tinkerglass/state/link.keys");
   mkdirSync(dirname(keys), { recursive: true });
-  writeFileSync(keys, "x\n");
-  run(r, `${SYSTEM},UP,OK,BACK,BACK,BACK`);
-  assert.ok(existsSync(keys));
-  run(r, `${SYSTEM},UP,OK,LEFT,OK,BACK,BACK`);
+  writeFileSync(keys, PHONE);
+  assert.deepEqual(last(r, SYSTEM).items.slice(-2).map((i) => i.label), ["PHONES", "Forget all phones"]);
+  const s = last(r, `${SYSTEM},UP,OK,LEFT,OK`);
   assert.ok(!existsSync(keys));
+  assert.equal(s.note, "Phones forgotten");
+  assert.equal(s.items.find((i) => i.sel)?.label, "Turn off permanently");
 });
 
 test("confirmation dialogs do not show navigation hints", () => {
@@ -1116,8 +1141,8 @@ test("keys: the rail and the content wrap at their ends; Right or OK enters, Lef
 
 test("wrap-around works in System, Home errors, mod pages (skipping non-selectable rows), and single-item lists", () => {
   const r = withMenu();
-  // System: Reboot <-> Forget all phones, skipping the headers
-  assert.equal(last(r, `${SYSTEM},UP`).items.find((i) => i.sel)?.label, "Forget all phones");
+  // System: Reboot <-> Turn off permanently, skipping the header
+  assert.equal(last(r, `${SYSTEM},UP`).items.find((i) => i.sel)?.label, "Turn off permanently");
   assert.equal(last(r, `${SYSTEM},UP,DOWN`).items.find((i) => i.sel)?.label, "Reboot");
   // Home recent errors: two alerts wrap between each other
   writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"),

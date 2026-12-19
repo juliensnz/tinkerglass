@@ -683,13 +683,14 @@ its stream, where they are produced and used.
   and a phone is paired or the console shows a code. It binds that link's address, port
   `limits.link_net_port`, and accepts peers of that link's own network only. When the link goes, so do
   the connections. At most `limits.link_net_max` at a time.
-- **Pairing**: More → tinkerglass → System → Pair a phone shows a random 4-digit code for
+- **Pairing**: More → tinkerglass → Mods → Network → Pair a phone shows a random 4-digit code for
   `limits.link_pair_ms`. The key for the pairing handshake comes from a key exchange made for short codes
   (`pake.c`: CPace on X25519), so a recorded pairing tells nothing about the code: the only way to try one is to
   ask the goggles. They end the code after `limits.link_pair_tries` wrong ones (5 of 10,000), so there is no
   wait between tries. It works once, and also ends when the page closes. The phone proves the code, gives its name, and gets an id and a random 256-bit key of its own
-  (`state/link.keys`, mode 0600, at most `limits.link_keys_max`). "Forget all phones" removes them and cuts
-  off their connections. The page also says how to get onto the link that is up (its state file, `netstate.c`):
+  (`state/link.keys`, mode 0600, at most `limits.link_keys_max`). "Forget all phones", next to it, removes them and cuts
+  off their connections; it is on the System page while phones are paired and the Network mod is not installed.
+  `core.settings` draws both rows, the mod knows nothing of the phones. The page also says how to get onto the link that is up (its state file, `netstate.c`):
   the hotspot's name and password, or the joined network's name and the goggles' address, never that
   network's password. Without a link there is no code, and the page says to switch Network on; it follows the
   link while it is open. An uninstall removes the paired phones with `state`.
