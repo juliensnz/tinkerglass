@@ -472,7 +472,7 @@ static void change(field_t *f, int dir) {
 }
 
 /* ACT_STOP_ONLY: Turn off stopped the mods but could not keep them off at power-on */
-enum { ACT_NONE = -1, ACT_REBOOT, ACT_POWER_OFF, ACT_STOP, ACT_OFF, ACT_STOP_ONLY, ACT_PAIR, ACT_FORGET };
+enum { ACT_NONE = -1, ACT_REBOOT, ACT_POWER_OFF, ACT_STOP, ACT_OFF, ACT_STOP_ONLY, ACT_FORGET };
 
 static int request(const char *dir, const char *file, const char *what) {
     char p[TGC_PATH_MAX];
@@ -640,12 +640,20 @@ static const struct { int action, icon, danger; const char *label, *question, *c
     { ACT_STOP, TG_ICON_DISABLE, 0, "Stop until reboot", "Stop tinkerglass?", "The mods stop now and start again after the next reboot. Settings stay.", "Stop" },
     { ACT_OFF, TG_ICON_UNINSTALL, 1, "Turn off permanently", "Turn off tinkerglass?", "It stays off after reboots, until you turn it on from the PC.", "Turn off" },
     { ACT_NONE, TG_ICON_NONE, 0, "PHONES", NULL, NULL, NULL },
-    { ACT_PAIR, TG_ICON_CAST, 0, "Pair a phone", NULL, NULL, NULL },
-    { ACT_FORGET, TG_ICON_PERSON, 1, "Forget all phones", "Forget all phones?", "Each phone has to pair again to change settings over Wi-Fi.", "Forget" },
+    { ACT_FORGET, TG_ICON_PERSON, 1, "Forget all phones", NULL, NULL, NULL },
 };
+#define PHONE_ACTIONS 2   /* the last rows of actions */
+
+/* Pairing is on the Network mod's page, as it needs that mod's link. Without the mod, phones that are still
+ * paired can be forgotten here. */
+static int system_rows(void) {
+    int n = (int)(sizeof actions / sizeof actions[0]);
+    for (int i = 0; i < g_nmods; i++) if (!strcmp(g_mods[i].id, TG_NETWORK_MOD)) return n - PHONE_ACTIONS;
+    return pair_phones(NULL) ? n : n - PHONE_ACTIONS;
+}
 
 /* What a page row is, for its keys */
-enum { ROW_INFO, ROW_APP, ROW_FIELD, ROW_BAR };
+enum { ROW_INFO, ROW_APP, ROW_FIELD, ROW_BAR, ROW_PAIR, ROW_FORGET };
 typedef struct { int what, i; } page_row;
 static page_row g_rows[MAX_ROWS];
 
@@ -655,7 +663,8 @@ static void page_add(frame_t *f, tg_ui_item it, int what, int i) {
 }
 
 /* A mod's page: its menu entries first (its switch, or what starts its app), then its status card (with a
- * `page` block), the settings it has, those only the web app sets, read-only at the foot, and the Apply bar. */
+ * `page` block), the settings it has, the phones on the Network mod's, those only the web app sets, read-only
+ * at the foot, and the Apply bar. */
 static void build_page(frame_t *f, modset_t *m) {
     for (int k = 0; k < m->napp; k++) {
         const app_t *a = &g_apps[m->app[k]];
@@ -686,6 +695,11 @@ static void build_page(frame_t *f, modset_t *m) {
                                   .value = fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,
                                   .pos = fd->kind == TG_ITEM_SLIDER ? integer(fd->value) : 0, .min = fd->min, .max = fd->max },
                  ROW_FIELD, i);
+    }
+    if (!strcmp(m->id, TG_NETWORK_MOD)) {
+        page_add(f, (tg_ui_item){ .label = "PHONES", .kind = TG_ITEM_HEADER }, ROW_INFO, 0);
+        page_add(f, (tg_ui_item){ .label = "Pair a phone", .kind = TG_ITEM_ACTION, .icon = TG_ICON_CAST }, ROW_PAIR, 0);
+        page_add(f, (tg_ui_item){ .label = "Forget all phones", .kind = TG_ITEM_ACTION, .icon = TG_ICON_PERSON, .danger = 1 }, ROW_FORGET, 0);
     }
     if (strings) {   /* held at the pane's foot, above the bar */
         page_add(f, (tg_ui_item){ .label = "SET IN THE WEB APP", .kind = TG_ITEM_HEADER }, ROW_INFO, 0);
@@ -1043,10 +1057,10 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
     case TAB_MODS: build_mods(f); break;
     case TAB_LOGS: build_logs(f); break;
     case TAB_SYSTEM:
-        for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++)
+        for (int i = 0, n = system_rows(); i < n; i++)
             add(f, (tg_ui_item){ .label = actions[i].label,
                                  .kind = actions[i].action == ACT_NONE ? TG_ITEM_HEADER : TG_ITEM_ACTION,
-                                 .icon = actions[i].icon, .danger = actions[i].action != ACT_NONE && actions[i].action != ACT_PAIR });
+                                 .icon = actions[i].icon, .danger = actions[i].action != ACT_NONE });
         break;
     }
     restore_selection(c, f);
@@ -1085,6 +1099,67 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) 
     return 0;
 }
 
+/* What a phone needs, in one place: the Wi-Fi the goggles are on now and the code. The password of a network
+ * they joined is someone else's: it is never read here. */
+static void draw_pairing(tg_ui *ui, const net_link *l, const char *code, const char *psk) {
+    if (!*code) {
+        tg_ui_message(ui, "Switch Network on first", "Its switch is at the top of the Network page. BACK goes back to it.");
+    } else {
+        tg_ui_line hotspot[] = { { .label = "Wi-Fi", .value = l->ssid }, { .label = *psk ? "Password" : "No password", .value = psk } };
+        tg_ui_line joined[] = { { .label = "Wi-Fi", .value = l->ssid }, { .label = "Goggles' address", .value = l->address } };
+        tg_ui_copy_page(ui, "Pair a phone", l->hotspot ? "Join the goggles' Wi-Fi with the phone, then enter this code in the phone app."
+                                                       : "Join the same Wi-Fi with the phone, then enter this code in the phone app.",
+                        code, l->hotspot ? hotspot : joined, 2, "BACK  cancels");
+    }
+    tg_ui_present(ui);
+}
+
+/* The code to type in the phone app, until it was used, ran out or a key was pressed. There is one only while
+ * the link is up, since nothing listens without it. 1 on exit. */
+static int pair_phone_page(tg_ui *ui, console_t *c) {
+    pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
+    char code[PAIR_CODE + 1] = "", now[PAIR_CODE + 1], psk[TGC_CFG_VALUE] = "", was_psk[TGC_CFG_VALUE] = "";
+    int before = pair_phones(NULL);
+    if (before == TG_LIMIT_LINK_KEYS_MAX) { c->note = "Too many phones: forget them first"; c->failed = 1; return 0; }
+    net_link l, was;
+    int key = TG_UI_NONE, draw = 1;
+    memset(&was, 0, sizeof was);
+    while (key == TG_UI_NONE && pair_phones(NULL) <= before) {
+        int up = net_link_read(&l);
+        psk[0] = 0;
+        if (up && l.hotspot && tgc_cfg_get(TG_NETWORK_MOD, "ap_psk", psk, sizeof psk) < 0) strcpy(psk, "See Mods, Network");
+        if (!up && *code) { pair_stop(); code[0] = 0; draw = 1; }
+        if (*code && (!pair_code(now) || strcmp(now, code))) break;
+        if (up && !*code) {
+            if (pair_start(code) < 0) {
+                tgc_log('E', "settings", "cannot start pairing: %s", strerror(errno));
+                c->note = "Cannot pair now"; c->failed = 1;
+                return 0;
+            }
+            draw = 1;
+        }
+        if (draw || l.hotspot != was.hotspot || strcmp(l.ssid, was.ssid) || strcmp(l.address, was.address) || strcmp(psk, was_psk))
+            draw_pairing(ui, &l, code, psk);
+        draw = 0;
+        was = l;
+        strcpy(was_psk, psk);
+        key = tg_ui_key(ui, 500);
+    }
+    pair_stop();
+    int n = pair_phones(all);
+    if (n > before) { snprintf(c->paired, sizeof c->paired, "Paired with %s", all[n - 1].name); c->note = c->paired; }
+    else if (key == TG_UI_NONE) { c->note = "Not paired: the code ended"; c->failed = 1; }
+    return key == TG_UI_EXIT;
+}
+
+static int forget_phones(tg_ui *ui, console_t *c) {
+    int a = tg_ui_dialog(ui, "Forget all phones?", "Each phone has to pair again to change settings over Wi-Fi.", "Forget", "Cancel", 1);
+    if (a != 1) return a < 0;
+    c->failed = pair_forget_all() < 0;
+    c->note = c->failed ? "Not forgotten" : "Phones forgotten";
+    return 0;
+}
+
 static int page_key(tg_ui *ui, console_t *c, int key) {
     modset_t *m = &g_mods[c->page];
     page_row r = c->field >= 0 && c->field < MAX_ROWS ? g_rows[c->field] : (page_row){ ROW_INFO, 0 };
@@ -1094,6 +1169,10 @@ static int page_key(tg_ui *ui, console_t *c, int key) {
         return 0;
     }
     if (r.what == ROW_FIELD) return page_field_key(ui, c, m, r.i, key);
+    if (r.what == ROW_PAIR || r.what == ROW_FORGET) {
+        if (key != TG_UI_OK && key != TG_UI_RIGHT) return 0;
+        return r.what == ROW_PAIR ? pair_phone_page(ui, c) : forget_phones(ui, c);
+    }
     if (r.what != ROW_APP) return 0;
     app_t *a = &g_apps[r.i];
     /* a switch takes Left and Right as a setting's switch does; an app or an action starts on OK or Right */
@@ -1153,70 +1232,12 @@ static int pills_key(console_t *c, const frame_t *f, int key) {
     return 1;
 }
 
-/* What a phone needs, in one place: the Wi-Fi the goggles are on now and the code. The password of a network
- * they joined is someone else's: it is never read here. */
-static void draw_pairing(tg_ui *ui, const net_link *l, const char *code, const char *psk) {
-    if (!*code) {
-        tg_ui_message(ui, "Switch Network on first", "More, tinkerglass, Mods, Network. BACK cancels.");
-    } else {
-        tg_ui_line hotspot[] = { { .label = "Wi-Fi", .value = l->ssid }, { .label = *psk ? "Password" : "No password", .value = psk } };
-        tg_ui_line joined[] = { { .label = "Wi-Fi", .value = l->ssid }, { .label = "Goggles' address", .value = l->address } };
-        tg_ui_copy_page(ui, "Pair a phone", l->hotspot ? "Join the goggles' Wi-Fi with the phone, then enter this code in the phone app."
-                                                       : "Join the same Wi-Fi with the phone, then enter this code in the phone app.",
-                        code, l->hotspot ? hotspot : joined, 2, "BACK  cancels");
-    }
-    tg_ui_present(ui);
-}
-
-/* The code to type in the phone app, until it was used, ran out or a key was pressed. There is one only while
- * the link is up, since nothing listens without it. 1 on exit. */
-static int pair_phone_page(tg_ui *ui, console_t *c) {
-    pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
-    char code[PAIR_CODE + 1] = "", now[PAIR_CODE + 1], psk[TGC_CFG_VALUE] = "", was_psk[TGC_CFG_VALUE] = "";
-    int before = pair_phones(NULL);
-    if (before == TG_LIMIT_LINK_KEYS_MAX) { c->note = "Too many phones: forget them first"; c->failed = 1; return 0; }
-    net_link l, was;
-    int key = TG_UI_NONE, draw = 1;
-    memset(&was, 0, sizeof was);
-    while (key == TG_UI_NONE && pair_phones(NULL) <= before) {
-        int up = net_link_read(&l);
-        psk[0] = 0;
-        if (up && l.hotspot && tgc_cfg_get(TG_NETWORK_MOD, "ap_psk", psk, sizeof psk) < 0) strcpy(psk, "See Mods, Network");
-        if (!up && *code) { pair_stop(); code[0] = 0; draw = 1; }
-        if (*code && (!pair_code(now) || strcmp(now, code))) break;
-        if (up && !*code) {
-            if (pair_start(code) < 0) {
-                tgc_log('E', "settings", "cannot start pairing: %s", strerror(errno));
-                c->note = "Cannot pair now"; c->failed = 1;
-                return 0;
-            }
-            draw = 1;
-        }
-        if (draw || l.hotspot != was.hotspot || strcmp(l.ssid, was.ssid) || strcmp(l.address, was.address) || strcmp(psk, was_psk))
-            draw_pairing(ui, &l, code, psk);
-        draw = 0;
-        was = l;
-        strcpy(was_psk, psk);
-        key = tg_ui_key(ui, 500);
-    }
-    pair_stop();
-    int n = pair_phones(all);
-    if (n > before) { snprintf(c->paired, sizeof c->paired, "Paired with %s", all[n - 1].name); c->note = c->paired; }
-    else if (key == TG_UI_NONE) { c->note = "Not paired: the code ended"; c->failed = 1; }
-    return key == TG_UI_EXIT;
-}
-
 static int system_key(tg_ui *ui, console_t *c, int i) {
     if (actions[i].action == ACT_NONE) return 0;
     int action = actions[i].action;
-    if (action == ACT_PAIR) return pair_phone_page(ui, c);
+    if (action == ACT_FORGET) return forget_phones(ui, c);
     int a = tg_ui_dialog(ui, actions[i].question, actions[i].consequence, actions[i].ok, "Cancel", actions[i].danger);
     if (a != 1) return a < 0;
-    if (action == ACT_FORGET) {
-        c->failed = pair_forget_all() < 0;
-        c->note = c->failed ? "Not forgotten" : "Phones forgotten";
-        return 0;
-    }
     if (action == ACT_REBOOT || action == ACT_POWER_OFF) {
         int off = action == ACT_POWER_OFF;
         if (tgc_power_request(off) == 0) c->action = action;
