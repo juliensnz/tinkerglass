@@ -229,7 +229,7 @@ class App {
     if (!outer) { this.error = null; this.claimError = null; }
     this.busy = label;
     this.active++;
-    try { await (outer ? fn() : holdBusyLock(fn)); } catch (e) {
+    try { await holdBusyLock(fn);   // shared: overlapping and nested calls each hold their own } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
       else this.error = msg;   // also a nested step (a setting saved while a final check runs)
