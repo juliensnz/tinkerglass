@@ -52,7 +52,9 @@ interface Root { dir: string; run: string; pair: string; keys: string; network: 
 function makeRoot(): Root {
   const dir = tmpDir("net-"), data = join(dir, "data/tinkerglass"), version = join(dir, "vendor/tinkerglass/v1-test");
   for (const d of ["run/menu", "run/link", "run/network", "log", "config", "state"]) mkdirSync(join(data, d), { recursive: true });
-  mkdirSync(version, { recursive: true });
+  mkdirSync(join(version, "manifests"), { recursive: true });
+  const config = Object.fromEntries(Array.from({ length: 13 }, (_, i) => ["b" + i, { type: "bool", help: HELP }]));
+  writeFileSync(join(version, "manifests/demo.json"), JSON.stringify({ id: "demo", config }));
   writeFileSync(join(version, "menu"), "");
   writeFileSync(join(version, "settings"), SETTINGS.join("\n") + "\n");
   symlinkSync("v1-test", join(dir, "vendor/tinkerglass/current"));
@@ -128,7 +130,7 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     assert.match(readFileSync(r.keys, "utf8"), /^[0-9a-f]{16} [0-9a-f]{64} Zoé's phone\n$/);
     await assert.rejects(pair(HOST, CODE, "again"), status(2));
     const l = await phone(p);
-    assert.ok(l.welcome!.interface >= 2);
+    assert.ok(l.welcome);
     assert.equal((await l.status()).version, "test");
     const set = await l.setConfig("demo", { fast: "1", psk: "hunter22" }, true);
     assert.deepEqual(set.values, [{ key: "fast", value: "1", hidden: false }, { key: "psk", value: "", hidden: true }]);
@@ -138,9 +140,8 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     assert.equal((await l.getConfig()).mods[0].values[1].hidden, true);
     const cleared = await l.setConfig("demo", { psk: "" }, true);
     assert.deepEqual(cleared.values, [{ key: "psk", value: "", hidden: false }], "empty is not hidden");
-    const schema = await l.getSchema("demo");
-    assert.equal(schema.fields.length, 16);
-    assert.equal(schema.fields[15].help, HELP, "an answer of several KB");
+    const manifest = JSON.parse((await l.getManifest("demo")).manifest);
+    assert.equal(manifest.config.b12.help, HELP, "an answer of several KB");
     const events: LinkEvent[] = [];
     l.onEvent((e) => events.push(e));
     await l.subscribe([Topic.CONFIG, Topic.LOG]);
@@ -169,7 +170,7 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     assert.ok(requests.length > 20);
     const allowed = [];
     for (const [name, field] of requests) if (await ask(field) !== Code.DENIED) allowed.push(name);
-    assert.deepEqual(allowed, ["launch", "status", "get_config", "set_config", "reload", "get_schema", "power"]);
+    assert.deepEqual(allowed, ["launch", "status", "get_config", "set_config", "reload", "get_manifest", "power"]);
     await s.send(frame(Uint8Array.from([0x12, 0x05, 0x08, 0x07, 0xf2, 0x01, 0x00])));   // Request{id 7, field 30}
     const got = ServerMessage.decode((await s.recv()).subarray(8));
     assert.equal((got.body as { value: { code: number } }).value.code, Code.DENIED);
@@ -301,7 +302,7 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     const answers = new FrameReader();
     for (let n = 0; n < 2;) n += answers.push(await slow.recv()).length;
     const more = await Promise.all(Array.from({ length: CONNS - 1 }, () => phone(p)));
-    assert.equal(new Set(more.map((l) => l.welcome!.interface)).size, CONNS - 1);
+    for (const l of more) assert.equal((await l.status()).version, "test");
     await assert.rejects(secure(HOST, p.id, p.key), status(3));
     await Promise.all(more.map((l) => l.close()));
     await slow.close();

@@ -143,7 +143,7 @@ if (import.meta.main) {
     if (set.length) {
       const r = await l.setConfig(mod, Object.fromEntries(set.map((s) => s.split(/=(.*)/s).slice(0, 2))), true);
       console.log({ ...r, values: settings(r.values) });
-    } else if (mod) console.log(await l.getSchema(mod), settings((await l.getConfig(mod)).mods[0].values));
+    } else if (mod) console.log(JSON.parse((await l.getManifest(mod)).manifest), settings((await l.getConfig(mod)).mods[0].values));
     else console.dir(await l.status(), { depth: 6 });
     await l.close();
   }
