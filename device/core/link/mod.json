@@ -3,7 +3,7 @@
   "id": "core.link",
   "name": "Link",
   "version": "1.3.0",
-  "summary": "Serves the control interfaces of the tinkerglass USB mode: status, settings, files and app starts for the web app and PC apps, without ADB.",
+  "summary": "Serves the web app and PC apps over USB and gives paired phones limited control over the Network mod’s link.",
   "license": "AGPL-3.0-or-later",
   "build": {
     "bins": {

@@ -709,7 +709,7 @@ its stream, where they are produced and used.
   is public, so nothing relies on the Wi-Fi being private. No forward secrecy after the pairing: someone who records the traffic
   and later gets the key can read it.
 - **What a phone may do** (`net_allows` in `link.c`, a list of what is allowed): launch, status, settings,
-  schema, reload, power, and the status and config events. No files, shell, install, start, stop, USB or log.
+  mod manifests, reload, power, and the status and config events. No files, shell, install, start, stop, USB or log.
   A launch takes no arguments (`net_allows_args`), because programs that run as root read them: PC Display's could
   write a file anywhere or open an unencrypted port. The exception is `--network` or `--stop`, alone, for Screen
   Cast's entry.
