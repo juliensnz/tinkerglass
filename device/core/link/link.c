@@ -55,6 +55,7 @@
  * Host test builds (-DTG_HOST) put every device path under $TG_ROOT (tgc_path).
  */
 #include "link_internal.h"
+#include "net.h"
 
 #define MAX_ENTRIES 32
 #define MAX_ARGS_TOTAL 12
@@ -64,7 +65,7 @@ int g_adb;                                /* --socket: a host's server over ADB 
 volatile sig_atomic_t g_term;
 static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_launch_mu = PTHREAD_MUTEX_INITIALIZER;
-static iface g_if[NIF];
+static iface g_if[NALL];                   /* the two interfaces, then the phones (net.c) */
 
 void lg(char level, const char *fmt, ...) {
     va_list ap;
@@ -737,7 +738,7 @@ static void *say_closing(void *arg) {
 }
 
 static void closing_all(void) {
-    for (int i = 0; i < NIF; i++) {
+    for (int i = 0; i < NALL; i++) {
         pthread_t t;
         if (!atomic_load(&g_if[i].greeted) || pthread_create(&t, NULL, say_closing, &g_if[i]) != 0) {
             atomic_store(&g_if[i].greeted, 0);
@@ -747,7 +748,7 @@ static void closing_all(void) {
     }
     for (int t = 0; t < 30; t++) {
         int left = 0;
-        for (int i = 0; i < NIF; i++) left += atomic_load(&g_if[i].greeted);
+        for (int i = 0; i < NALL; i++) left += atomic_load(&g_if[i].greeted);
         if (!left) break;
         tgc_sleep_ms(10);
     }
@@ -757,9 +758,9 @@ static void wake_and_wait(int started) {
     /* wake the threads out of their blocking calls; bounded */
     for (int t = 0; t < 40; t++) {
         int left = 0;
-        for (int i = 0; i < NIF; i++) {
+        for (int i = 0; i < NALL; i++) {
             if ((started >> i & 1) && !atomic_load(&g_if[i].done)) { left++; pthread_kill(g_if[i].thread, SIGUSR1); }
-            if ((started >> (i + NIF) & 1) && !atomic_load(&g_if[i].ev_done)) { left++; pthread_kill(g_if[i].ev_thread, SIGUSR1); }
+            if ((started >> (i + NALL) & 1) && !atomic_load(&g_if[i].ev_done)) { left++; pthread_kill(g_if[i].ev_thread, SIGUSR1); }
         }
         if (!left) break;
         tgc_sleep_ms(50);
@@ -895,12 +896,31 @@ static int serve_socket(const char *name) {
     f->out = f->in = c;
     f->fifo = 1;
     tgc_legacy_data();                           /* before the event thread's first look, not at the first request */
-    int started = pthread_create(&f->ev_thread, NULL, event_thread, f) == 0 ? 1 << NIF : 0;
+    int started = pthread_create(&f->ev_thread, NULL, event_thread, f) == 0 ? 1 << NALL : 0;
     atomic_store(&f->done, 1);
     serve(f);
     g_term = 1;
     wake_and_wait(started);
     return 0;
+}
+
+/* A paired phone's connection (net.c), in its thread: served as an interface is, on a socket pair. */
+static void serve_phone(int slot, int fd, const char *phone) {
+    iface *f = &g_if[NIF + slot];
+    pthread_mutex_lock(&f->wmu);
+    f->in = fd;
+    pthread_mutex_unlock(&f->wmu);
+    f->out = fd;
+    f->fifo = 1;
+    atomic_store(&f->greeted, 0);
+    f->refused = 0;
+    lg('I', "%s: \"%s\"", f->name, phone);
+    serve(f);
+    pthread_mutex_lock(&f->wmu);
+    f->in = -1;
+    pthread_mutex_unlock(&f->wmu);
+    f->out = -1;
+    subscribe(f, 0);
 }
 
 int main(int argc, char **argv) {
@@ -946,10 +966,23 @@ int main(int argc, char **argv) {
         if (pthread_create(&g_if[i].ev_thread, NULL, event_thread, &g_if[i]) != 0) {
             lg('E', "link %d: no event thread", i);
             atomic_store(&g_if[i].ev_done, 1);
-        } else started |= 1 << (i + NIF);
+        } else started |= 1 << (i + NALL);
     }
+    /* phones: their connections come from net.c; an event thread each, as for an interface */
+    for (int i = NIF; i < NALL; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "phone %d", i - NIF);
+        int ok = iface_init(&g_if[i], i, name) == 0;
+        atomic_store(&g_if[i].done, 1);          /* no thread of its own: wake_and_wait skips it */
+        if (!ok || pthread_create(&g_if[i].ev_thread, NULL, event_thread, &g_if[i]) != 0) {
+            lg('E', "%s: no event thread", name);
+            atomic_store(&g_if[i].ev_done, 1);
+        } else started |= 1 << (i + NALL);
+    }
+    net_start(&(net_server){ .serve = serve_phone, .log = lg });
     while (!g_term) tgc_sleep_ms(200);
     closing_all();
+    net_stop();
     wake_and_wait(started);
     lg('I', "stopped");
     _exit(0);

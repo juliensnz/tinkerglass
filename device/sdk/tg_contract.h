@@ -102,6 +102,14 @@
 #define TG_FILE_HUB_IMU_ON "hub/imu_on"
 #define TG_FILE_LINK "core/bin/tinkerglass_link"
 #define TG_FILE_LINK_LOCK "link/link.lock"
+#define TG_FILE_LINK_CERT "link/cert"
+#define TG_FILE_LINK_KEY "link/key"
+#define TG_FILE_LINK_PHONES "link/phones"
+#define TG_FILE_LINK_PHONES_LOCK "link/phones.lock"
+#define TG_FILE_LINK_PAIR "link/pair"
+#define TG_FILE_LINK_PAIR_ASK "link/pair_ask"
+#define TG_FILE_LINK_PAIR_ANSWER "link/pair_answer"
+#define TG_FILE_NETWORK_STATE "network.state"
 #define TG_FILE_APP_READY "ready"
 #define TG_FILE_STREAM_SOCKET "stream.sock"
 
@@ -182,6 +190,14 @@
 #define TG_LIMIT_LINK_STREAM_BUFFER 1048576
 #define TG_LIMIT_LINK_STREAM_RECV_MAX 4194304
 #define TG_LIMIT_LINK_STREAM_OPEN_MS 2000
+#define TG_LIMIT_LINK_NET_PORT 47810
+#define TG_LIMIT_LINK_NET_MAX 2
+#define TG_LIMIT_LINK_NET_HANDSHAKE_MS 10000
+#define TG_LIMIT_LINK_NET_STALL_MS 10000
+#define TG_LIMIT_LINK_PAIR_MS 300000
+#define TG_LIMIT_LINK_PAIR_ANSWER_MS 60000
+#define TG_LIMIT_LINK_PHONES_MAX 8
+#define TG_LIMIT_LINK_PHONE_NAME_MAX 63
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 32
 #define TG_LIMIT_SETTINGS_STRINGS 6

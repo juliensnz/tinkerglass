@@ -37,7 +37,13 @@ export function buildHostHub(repo: string, out: string): void {
 }
 
 /** core.link's own sources (its mod.json lists the same) */
-const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c"];
+const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c", "net.c", "netcert.c", "netstate.c", "pairing.c"];
+
+/** BearSSL for the host (host/cli/src/bearssl.ts, async) from these synchronous builds: once per cache. */
+export function hostBearssl(repo: string): { include: string[]; archive: string } {
+  const script = `import(${JSON.stringify(join(repo, "host/cli/src/bearssl.ts"))}).then((m) => m.ensureBearssl(${JSON.stringify(join(repo, "out/cache"))}, { cc: "cc", ar: "ar", args: [] }, () => {})).then((r) => process.stdout.write(JSON.stringify(r)))`;
+  return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" })) as { include: string[]; archive: string };
+}
 
 /** tgd's sources that core.link links in for the status (its mod.json lists the same) */
 const LINK_TGD_SRC = ["state", "index", "plat", "tree", "boot", "usb", "selinux"];
@@ -48,14 +54,14 @@ export function buildHostLink(repo: string, out: string, platform?: string): voi
   gen(repo, false);
   const header = platform ? [`${out}.contract.h`] : [];
   for (const h of header) writeFileSync(h, genHeader(platform));
-  const link = join(repo, "device/core/link"), pb = join(repo, "device/lib/nanopb");
+  const link = join(repo, "device/core/link"), pb = join(repo, "device/lib/nanopb"), ssl = hostBearssl(repo);
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", ...header.flatMap((h) => ["-include", h]), "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
     "-I", join(link, "gen"), "-I", pb, "-I", join(repo, "device/runtime/tgd"),
     "-o", out, ...LINK_SRC.map((f) => join(link, f)), join(link, "gen/tinkerglass-control.pb.c"), join(repo, "device/runtime/common/tgc.c"),
     ...LINK_TGD_SRC.map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
-    ...["pb_common", "pb_encode", "pb_decode"].map((f) => join(pb, `${f}.c`)), "-lpthread",
+    ...["pb_common", "pb_encode", "pb_decode"].map((f) => join(pb, `${f}.c`)), ...ssl.include.flatMap((d) => ["-I", d]), ssl.archive, "-lpthread",
   ], { stdio: "inherit" });
 }
 

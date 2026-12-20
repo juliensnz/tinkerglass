@@ -509,7 +509,7 @@ CI checks the generated TypeScript against the committed files. It is what a cli
 for everything, the developer tools' root shell included; ADB only carries the host's own server
 (below) and `tg adb`.
 
-Connections of two kinds, the same frames and the same handler (events and streams included):
+Connections of three kinds, the same frames and the same handler (events and streams included):
 
 - **The session's**: the two link interfaces of the tinkerglass USB mode, while a session runs;
   each is a connection of its own.
@@ -528,6 +528,7 @@ Connections of two kinds, the same frames and the same handler (events and strea
   0.3.0 kept their data in `/data/vendor/tinkerglass`: it reads that tree when it is the only
   one, or when 0.3.0 or older is installed, as after a downgrade or a rollback). Requests that need a session (`reload`, `power`, a `set_config` that applies) answer
   `CODE_NO_UI` without one.
+- **Paired phones**, over the Network mod's Wi-Fi while a session runs (below, "Phones").
 
 Versions match exactly. `Welcome.protocol` is the server's protocol, the highest value of the
 `Protocol` enum (`PROTOCOL_V1` in 0.1.1 to 0.4.0, V2 after that). A server answers a `Hello` with
@@ -664,6 +665,43 @@ device, so the interface is free for the next attempt instead of looking claimed
 
 Head tracking is not part of the control requests: PC Display's poses travel with its video, in
 its stream, where they are produced and used.
+
+### Phones
+
+A phone has no USB access to the goggles, so `core.link` also listens on the network
+([net.c](../device/core/link/net.c)): TCP `limits.link_net_port` on the address of the Network
+mod's link (its state file names it and a live holder), only while that link is up and a phone is
+paired or the pairing window is open, for at most `limits.link_net_max` phones at once, and only
+for peers on the link's own subnet. Each connection is TLS 1.2 with a certificate from each side
+(BearSSL; ECDHE and ECDSA on P-256 only, AES-128-GCM), then an HTTP upgrade to a WebSocket. A request
+with an `Origin` header comes from a web page and is refused: the web app does not use this path,
+since a page can neither pin a certificate nor read the TLS session's secret.
+
+- **Identities.** The goggles make a self-signed P-256 certificate at the first start
+  (`data/link/cert`, its key `data/link/key`, 0600; [netcert.c](../device/core/link/netcert.c)). Nobody
+  checks its names or dates: a phone pins its SHA-256 when it pairs. A phone brings its own
+  certificate the same way; `data/link/phones` lists the SHA-256 of each paired one and its name.
+- **Pairing** (`GET /pair`, [pairing.c](../device/core/link/pairing.c)). The goggles' **Pair a phone**
+  (the Network mod's page, core.settings) opens a window (`run/link/pair`) for `limits.link_pair_ms`
+  while the page shows. One phone at a time: the goggles send the SHA-256 of a random value, the
+  phone sends its own value, the goggles reveal theirs, and the phone sends its name as text. Both
+  sides then show 6 digits: HMAC-SHA256, keyed by the TLS exporter (label
+  `EXPORTER-tinkerglass-pair`, an empty context), of both certificates' SHA-256 (the goggles' first)
+  and both values (the goggles' first); its first 4 bytes, big-endian, modulo 10^6. core.link asks
+  (`run/link/pair_ask`); the page asks the wearer whether the phone shows the same digits, and
+  answers (`run/link/pair_answer`). A yes pins the phone and closes the window; the phone gets one
+  byte, 1 or 0. Someone in between would have two TLS sessions with two exporter secrets: without
+  the commitment it could try keys until both sides show the same digits, with it it has one guess in
+  a million. The same digits on both sides are the whole proof, so the wearer has to compare them.
+- **Serving** (`GET /link`). A paired phone's connection is served as a link interface is, through
+  a socket pair (`phone 0`, `phone 1` in the log), one frame per binary WebSocket message both ways
+  (fragments and pings are taken; anything that is not a whole frame ends the connection). It gets
+  every request a USB client gets. It ends when either side ends it, the link goes, or the phone was
+  forgotten (looked at every second); **Forget all phones** removes them all.
+
+Discovery is the Network mod's: its mDNS responder answers for `<hostname>.local`. The
+[pairing test](../device/core/link/test/tls) checks the same exchange against an iPhone's TLS (the
+Network framework) on a Mac.
 
 ### Changes: requests that run tgd
 

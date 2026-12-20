@@ -12,6 +12,7 @@ import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateMa
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
+import { ensureBearssl, type Bearssl } from "./bearssl.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -74,7 +75,7 @@ function toolchain(ndk: string) {
   const exe = process.platform === "win32" ? ".exe" : "";
   return { cc: join(bin, `clang${exe}`), target: `--target=aarch64-linux-android${API}`,
     strip: join(bin, `llvm-strip${exe}`), readelf: join(bin, `llvm-readelf${exe}`),
-    lld: join(bin, `ld.lld${exe}`), objcopy: join(bin, `llvm-objcopy${exe}`) };
+    lld: join(bin, `ld.lld${exe}`), objcopy: join(bin, `llvm-objcopy${exe}`), ar: join(bin, `llvm-ar${exe}`) };
 }
 
 /** Run a build tool synchronously; its output goes into the error only when it fails. */
@@ -341,8 +342,9 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(kind === "lib" ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
     const extra = kind === "lib" ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
     files.set(relOut, { local: dst, mode: kind === "exe" ? "0755" : "0644", label: kind === "exe" ? "exec" : "lib" });
+    const archives = srcs.filter((s) => s.endsWith(".a"));   // an SDK library built already (bearssl)
     jobs.push((async () => {
-      const objects = await allSettledOrThrow(srcs.map((s) => cache.object(s, flags)));
+      const objects = [...await allSettledOrThrow(srcs.filter((s) => !s.endsWith(".a")).map((s) => cache.object(s, flags))), ...archives];
       await cache.run(async () => {
         await exec(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-Qunused-arguments", "-o", dst, "-x", "none", ...objects, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
         await exec(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);
@@ -384,6 +386,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
   }
   const runtimeFiles = [...files.keys()];
+  const usesBearssl = mods.some(({ manifest: m }) => [m.build?.preload, ...Object.values(m.build?.bins ?? {})].some((u) => u?.use?.includes("bearssl")));
+  const bearssl: Bearssl | null = usesBearssl ? await ensureBearssl(join(out, "cache"), { cc: tc.cc, ar: tc.ar, args: [tc.target] }, say) : null;
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
@@ -398,6 +402,11 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     if (unit.use?.includes("nanopb")) {         // protobuf runtime (device/lib/nanopb, zlib licence)
       all.push(join(pb, "pb_common.c"), join(pb, "pb_encode.c"), join(pb, "pb_decode.c"));
       cflags.push("-I", pb);
+    }
+    if (unit.use?.includes("bearssl")) {        // TLS: the pinned release (device/lib/bearssl), built once into out/cache
+      if (!bearssl) throw new Error("bearssl was not prepared");
+      all.push(bearssl.archive);
+      for (const d of bearssl.include) cflags.push("-I", d);
     }
     cflags.push(...contract.mod(dir));     // last: a header in gen/ cannot shadow a library's
     return [all, { ...unit, cflags, libs }];

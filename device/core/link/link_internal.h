@@ -42,6 +42,7 @@
 #endif
 
 #define NIF 2
+#define NALL (NIF + TG_LIMIT_LINK_NET_MAX)   /* the interfaces and the phones */
 #define FRAME_MAGIC 'T'
 #define FRAME_VERSION 1
 #define FRAME_HDR 8

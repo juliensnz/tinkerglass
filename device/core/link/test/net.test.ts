@@ -1,0 +1,221 @@
+// Host tests for core.link on the network (net.c): the host build against a phone on Node's TLS
+// (phone.ts) on the loopback, with the Network mod's state file naming a live holder and the test
+// playing core.settings (it opens the pairing window and answers, as the wearer would).
+// Run: pnpm test (or tsx --test device/core/link/test/net.test.ts); Linux and a C compiler.
+import assert from "node:assert/strict";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { linuxC } from "../../../../host/testing.ts";
+import { buildHostLink, fakeMem, hostBearssl, MEM_B } from "../../../runtime/tgd/test/hostbuild.ts";
+import { ControlLink, Role } from "../../../../host/core/src/link.ts";
+import { killAll, tmpDir } from "../../../../host/leftovers.ts";
+import { identity, Phone, type Identity } from "./phone.ts";
+
+const { after, before, describe, test } = linuxC;
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+const BIN = tmpDir("link-net-bin-");
+const LINK = join(BIN, "tinkerglass_link"), CERT = join(BIN, "netcert"), HOLDER = join(BIN, "network");
+const procs: ChildProcess[] = [];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(f: () => boolean, ms = 5000, what = "condition") {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (f()) return; await sleep(20); }
+  throw new Error(`timed out waiting for ${what}`);
+}
+let nextPort = 20000 + Math.floor(Math.random() * 20000);
+
+before(() => {
+  buildHostLink(REPO, LINK);
+  const ssl = hostBearssl(REPO), link = join(REPO, "device/core/link");
+  execFileSync("cc", ["-DTG_HOST", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-format-truncation", "-std=gnu11", "-I", join(REPO, "device/sdk"),
+    "-I", join(REPO, "device/runtime/common"), "-I", link,
+    ...ssl.include.flatMap((d) => ["-I", d]), "-o", CERT, join(link, "test/netcert_driver.c"), join(link, "netcert.c"), join(REPO, "device/runtime/common/tgc.c"), ssl.archive],
+  { stdio: "inherit" });
+  // the Network mod's holder: a process named "network" (its state file names its pid and start time)
+  writeFileSync(`${HOLDER}.c`, "#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n");
+  execFileSync("cc", ["-O1", "-o", HOLDER, `${HOLDER}.c`]);
+});
+after(async () => {
+  await killAll(procs);
+  rmSync(BIN, { recursive: true, force: true });
+});
+
+/** A fresh identity from netcert.c, for a phone */
+function newPhone(): Identity {
+  const dir = tmpDir("phone-");
+  mkdirSync(join(dir, "data/tinkerglass/data/link"), { recursive: true });
+  execFileSync(CERT, { env: { ...process.env, TG_ROOT: dir } });
+  const d = join(dir, "data/tinkerglass/data/link");
+  const id = identity(readFileSync(join(d, "cert")), readFileSync(join(d, "key")));
+  rmSync(dir, { recursive: true, force: true });
+  return id;
+}
+
+interface Goggles { dir: string; run: string; data: string; port: number; link: ChildProcess }
+
+const SETTINGS = ["tinkerglass-settings\t1", "mod\tdemo\tDemo", "bool\tdemo\tfast\t0\tFast"];
+
+async function goggles(opts: { up?: boolean } = {}): Promise<Goggles> {
+  const dir = realpathSync(tmpDir("link-net-"));
+  const version = join(dir, "vendor/tinkerglass/v1-test"), run = join(dir, "data/tinkerglass/run"), data = join(dir, "data/tinkerglass/data");
+  for (const d of [join(run, "link"), join(run, "network"), join(run, "menu"), join(data, "link"), join(dir, "data/tinkerglass/log"),
+    join(dir, "data/tinkerglass/config"), join(dir, "data/tinkerglass/state"), version]) mkdirSync(d, { recursive: true });
+  fakeMem(dir, { [MEM_B]: 0x01000000 });
+  writeFileSync(join(version, "menu"), "");
+  writeFileSync(join(version, "settings"), SETTINGS.join("\n") + "\n");
+  symlinkSync("v1-test", join(dir, "vendor/tinkerglass/current"));
+  writeFileSync(join(run, "session"), "mode=boot tgd=1 ui=2 started=3 healthy=1 dir=v1-test\n");
+  const g = { dir, run, data, port: nextPort++ } as Goggles;
+  if (opts.up !== false) await linkUp(g);
+  g.link = spawn(LINK, [version], { env: { ...process.env, TG_ROOT: dir, TG_TEST_NET_PORT: String(g.port) }, stdio: "ignore" });
+  procs.push(g.link);
+  return g;
+}
+
+async function linkUp(g: Goggles): Promise<void> {
+  const h = spawn(HOLDER, { stdio: "ignore" });
+  procs.push(h);
+  await until(() => existsSync(`/proc/${h.pid}/stat`), 2000, "the holder");
+  const start = readFileSync(`/proc/${h.pid}/stat`, "utf8").replace(/^.*\) /, "").split(" ")[19];
+  writeFileSync(join(g.run, "network/network.state"),
+    `state=up\nlink=wifi\nmode=hotspot\npid=${h.pid}\nstart=${start}\ninterface=lo\naddress=127.0.0.1\nssid=tinkerglass\n`);
+}
+
+const linkDown = (g: Goggles) => unlinkSync(join(g.run, "network/network.state"));
+const listening = (g: Goggles) => readFileSync("/proc/net/tcp", "utf8").includes(`:${g.port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A`);
+const bootMs = () => Math.floor(Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) * 1000);
+/** core.settings' part: the window, as its pairing page opens it */
+const openWindow = (g: Goggles) => writeFileSync(join(g.run, "link/pair"), `${bootMs() + 60000}\n`);
+const asked = (g: Goggles) => { try { return readFileSync(join(g.run, "link/pair_ask"), "utf8"); } catch { return ""; } };
+const answer = (g: Goggles, digits: string, yes: boolean) => writeFileSync(join(g.run, "link/pair_answer"), `${yes ? "yes" : "no"} ${digits}\n`);
+const phones = (g: Goggles) => { try { return readFileSync(join(g.data, "link/phones"), "utf8"); } catch { return ""; } };
+
+/** Pairs `id` as `name`, the wearer saying yes when the goggles ask with the phone's digits. */
+async function pairPhone(g: Goggles, id: Identity, name = "Test phone"): Promise<void> {
+  openWindow(g);
+  await until(() => listening(g), 5000, "the listener");
+  const p = await Phone.open(g.port, id, "/pair");
+  assert.equal(p.status, 101);
+  const r = await p.pair(id, name, (digits) => {
+    void until(() => asked(g) === `${digits}\t${name}\n`, 5000, "the question").then(() => answer(g, digits, true));
+  });
+  assert.equal(r.paired, true);
+  p.close();
+}
+
+describe("core.link on the network", { timeout: 120000 }, () => {
+  test("listens only while the Network link is up and a phone has a use for it", async () => {
+    const g = await goggles({ up: false });
+    await sleep(1200);
+    assert.equal(listening(g), false, "no link");
+    await linkUp(g);
+    await sleep(1200);
+    assert.equal(listening(g), false, "no phone paired and no window open");
+    openWindow(g);
+    await until(() => listening(g), 3000, "the listener");
+    unlinkSync(join(g.run, "link/pair"));
+    await until(() => !listening(g), 3000, "the listener to close");
+    assert.ok(existsSync(join(g.data, "link/cert")) && existsSync(join(g.data, "link/key")), "its certificate");
+  });
+
+  test("pairs a phone the wearer says yes to, and serves it the control link", async () => {
+    const g = await goggles(), id = newPhone();
+    await pairPhone(g, id, "Julien's iPhone");
+    assert.equal(phones(g), `${id.hash} Julien's iPhone\n`);
+    assert.equal(existsSync(join(g.run, "link/pair")), false, "the window closes once a phone paired");
+    const p = await Phone.open(g.port, id, "/link");
+    assert.equal(p.status, 101);
+    const link = new ControlLink(p.pipe());
+    const w = await link.hello(Role.CLI, "net test");
+    assert.ok(w.protocol > 0);
+    const st = await link.status();
+    assert.ok(st);
+    const cfg = await link.getConfig("demo");
+    assert.equal(cfg.mods[0].values.find((v) => v.key === "fast")?.value, "0");
+    await link.close();
+  });
+
+  test("the digits match only within one session, and a no is a no", async () => {
+    const g = await goggles(), id = newPhone();
+    openWindow(g);
+    await until(() => listening(g), 5000, "the listener");
+    const seen: string[] = [];
+    const p = await Phone.open(g.port, id, "/pair");
+    const r = await p.pair(id, "Other phone", (digits) => {
+      seen.push(digits);
+      void until(() => asked(g).startsWith(`${digits}\t`), 5000, "the question").then(() => answer(g, digits, false));
+    });
+    assert.equal(r.paired, false);
+    assert.equal(phones(g), "");
+    p.close();
+    const p2 = await Phone.open(g.port, id, "/pair");
+    const r2 = await p2.pair(id, "Other phone", (digits) => {
+      seen.push(digits);
+      void until(() => asked(g).startsWith(`${digits}\t`), 5000, "the question").then(async () => {
+        answer(g, "000000", true);
+        await sleep(500);
+        unlinkSync(join(g.run, "link/pair"));   // the wearer leaves the page: the window closes
+      });
+    });
+    assert.equal(r2.paired, false, "an answer for other digits is no answer");
+    assert.equal(asked(g), "", "the question is gone with the window");
+    p2.close();
+    assert.equal(seen.length, 2);
+  });
+
+  test("turns away strangers, web pages, a closed window and bad frames", async () => {
+    const g = await goggles(), id = newPhone(), stranger = newPhone();
+    await pairPhone(g, id);
+    assert.equal((await Phone.open(g.port, stranger, "/link")).status, 403, "an unpaired phone");
+    assert.equal((await Phone.open(g.port, id, "/pair")).status, 403, "no window");
+    assert.equal((await Phone.open(g.port, id, "/link", "Origin: https://example.com\r\n")).status, 403, "a web page");
+    assert.equal((await Phone.open(g.port, id, "/other")).status, 404);
+    const p = await Phone.open(g.port, id, "/link");
+    p.sendFrame(2, Buffer.from("not a frame of the link"));
+    await until(() => p.ended !== null, 3000, "the end of a connection that sent no frame");
+    const q = await Phone.open(g.port, id, "/link");
+    q.sendFrame(2, Buffer.from([0x54, 1, 0, 0, 0, 0, 0, 0]), true, false);
+    await until(() => q.ended !== null, 3000, "the end of a connection that did not mask");
+  });
+
+  test("a forgotten phone and a link that goes end the connection", async () => {
+    const g = await goggles(), id = newPhone();
+    await pairPhone(g, id);
+    const p = await Phone.open(g.port, id, "/link");
+    const link = new ControlLink(p.pipe());
+    await link.hello(Role.CLI, "net test");
+    unlinkSync(join(g.data, "link/phones"));
+    await until(() => p.ended !== null, 4000, "the end after Forget");
+    await until(() => !listening(g), 3000, "the listener to close: nobody is paired");
+    writeFileSync(join(g.data, "link/phones"), `${id.hash} Test phone\n`);
+    await until(() => listening(g), 3000, "the listener");
+    const q = await Phone.open(g.port, id, "/link");
+    await new ControlLink(q.pipe()).hello(Role.CLI, "net test");
+    linkDown(g);
+    await until(() => q.ended !== null, 4000, "the end after the link went");
+  });
+
+  test("a message in fragments, with a ping inside, gets through", async () => {
+    const g = await goggles(), id = newPhone();
+    await pairPhone(g, id);
+    const p = await Phone.open(g.port, id, "/link");
+    const link = new ControlLink(p.pipe());
+    // a Hello in three fragments, a ping between them
+    const frames: Buffer[] = [];
+    const orig = p.sendFrame.bind(p);
+    p.sendFrame = (op, payload, fin = true, masked = true) => {
+      if (op !== 2 || payload.length < 9) { orig(op, payload, fin, masked); return; }
+      const a = payload.subarray(0, 3), b = payload.subarray(3, 7), c = payload.subarray(7);
+      orig(2, a, false); orig(9, Buffer.from("hi")); orig(0, b, false); orig(0, c, true);
+      frames.push(Buffer.from(payload));
+    };
+    await link.hello(Role.CLI, "net test");
+    assert.ok(frames.length >= 1);
+    p.sendFrame = orig;
+    const cfg = await link.getConfig("demo");
+    assert.equal(cfg.mods[0].mod, "demo");
+  });
+});

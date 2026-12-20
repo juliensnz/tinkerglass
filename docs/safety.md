@@ -156,6 +156,7 @@ mods on a few more units with the same firmware; other N3 firmware is untested.
 |---|---|
 | tgd install transaction, boot decisions, supervisor, fallback, RAM installs, directory tree | host tests (`device/runtime/tgd/test`, `host/core/test`) |
 | TS planner ↔ C index parser | host test |
+| core.link on the network: TLS and WebSocket listener, pairing by 6 digits, pinned phones, Forget, the Network page's rows | host-tested (`device/core/link/test/net.test.ts`; the exchange against Apple's TLS in `device/core/link/test/tls`, macOS only). **Not yet validated on hardware**: neither the listener on the goggles' Wi-Fi nor the pairing page. A paired phone gets every request a USB client gets, root shell and install included |
 | Schema 3 platform / firmware compatibility gate | host-tested, including rejection before device operations; uses the build's fixed platform target, not device detection; **not yet validated** on hardware |
 | Retaining declared screenshots from local mod ZIPs across installs | host-tested; **not yet validated** on hardware |
 | ADB enable over DUML (`tg adb`) | **validated on hardware** |

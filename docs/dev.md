@@ -430,6 +430,9 @@ reported as skipped, with the reason, where it can't run.
   is the file `$TG_ROOT/mcu`, so it outlives its process as on the goggles) and clients on the
   SDK helper: fan-out, reference counts, slow clients, every exit path of the MCU stop,
   protocol refusals, `-Z`, and the real hub under the real host `tgd`;
+- `device/core/link/test/net.test.ts`: core.link's network listener (built for the host, BearSSL
+  included) against a phone on Node's TLS: the listener's conditions, pairing (yes, no, a closed
+  window), strangers, web pages, bad frames, Forget and the link going.
 - `device/core/link/test/tls` (macOS with Xcode only): the pairing of a phone over the network, ahead of
   core.link's listener. A BearSSL server (the goggles' side, built for the Mac) and a Swift client on Apple's
   Network framework (an iPhone app's side) make a WebSocket in a mutually authenticated TLS 1.2 session, then
