@@ -1,0 +1,10 @@
+{
+  "$comment": "BearSSL for programs that `use` bearssl (Screen Cast's HTTPS viewer: TLS 1.2, ECDHE-ECDSA P-256, AES-128-GCM). No source in git: tg dev build downloads this release, checks its sha256, compiles every file of src/ with the NDK (the linker drops what a program does not call: the bridge grows by about 64 KB) and caches the archive in out/cache. Licence: MIT (THIRD-PARTY-NOTICES).",
+  "name": "bearssl",
+  "version": "0.6",
+  "url": "https://bearssl.org/bearssl-0.6.tar.gz",
+  "sha256": "6705bba1714961b41a728dfc5debbe348d2966c117649392f8c8139efc83ff14",
+  "include": ["inc"],
+  "private_include": ["src"],
+  "sources": ["src/**/*.c"]
+}
