@@ -1,8 +1,7 @@
 // Whether an iPhone (Network framework) and the goggles' TLS library (BearSSL) can pair by a number from one
-// mutually authenticated session, the control link being a WebSocket in it. Needs a Mac with Xcode; TG_SIMULATOR=<udid> runs the phone's side in that
-// iOS simulator (shut down) instead of on macOS.
+// mutually authenticated session, the control link being a WebSocket in it. Needs a Mac with Xcode (docs/dev.md).
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { connect as tlsConnect } from "node:tls";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +11,17 @@ import { createInterface } from "node:readline";
 import { after, before, describe, test } from "node:test";
 import { ensureBearssl } from "../../../../../host/cli/src/bearssl.ts";
 
-const HERE = import.meta.dirname, SIM = process.env.TG_SIMULATOR;
+const HERE = import.meta.dirname;
+const MAC = process.platform === "darwin" && spawnSync("xcrun", ["--find", "swiftc"], { stdio: "ignore" }).status === 0;
+/** TG_SIMULATOR=1: the phone's side in an iOS simulator (any iPhone, booted or not), or =<udid> in that one. */
+const SIM = ((want = process.env.TG_SIMULATOR) => {
+  if (!want || !MAC) return undefined;
+  if (want !== "1") return want;
+  const all = JSON.parse(execFileSync("xcrun", ["simctl", "list", "devices", "available", "--json"]).toString()) as { devices: Record<string, { name: string; udid: string }[]> };
+  const phone = Object.entries(all.devices).filter(([r]) => r.includes("iOS")).flatMap(([, d]) => d).find((d) => d.name.startsWith("iPhone"));
+  if (!phone) throw new Error("TG_SIMULATOR=1: no iPhone simulator; add one in Xcode (Window → Devices and Simulators)");
+  return phone.udid;
+})();
 const TMP = mkdtempSync(join(tmpdir(), "link-tls-"));
 const SERVER = join(TMP, "server"), CLIENT = join(TMP, "client");
 type Said = Record<string, string>;
@@ -50,7 +59,7 @@ async function connect(goggles: Identity, phone: Identity, pin: { goggles?: stri
   return { g, p: await p };
 }
 
-describe("pairing over TLS", { skip: process.platform !== "darwin" && "needs a Mac", timeout: 180000 }, () => {
+describe("pairing over TLS", { skip: !MAC && "needs a Mac with Xcode", timeout: 180000 }, () => {
   let goggles: Identity, phone: Identity, other: Identity;
   before(async () => {
     const lib = await ensureBearssl(resolve(HERE, "../../../../../out/cache"), { cc: "cc", ar: "ar", args: [] }, () => {});

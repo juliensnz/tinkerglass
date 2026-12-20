@@ -430,4 +430,20 @@ reported as skipped, with the reason, where it can't run.
   is the file `$TG_ROOT/mcu`, so it outlives its process as on the goggles) and clients on the
   SDK helper: fan-out, reference counts, slow clients, every exit path of the MCU stop,
   protocol refusals, `-Z`, and the real hub under the real host `tgd`;
+- `device/core/link/test/tls` (macOS with Xcode only): the pairing of a phone over the network, ahead of
+  core.link's listener. A BearSSL server (the goggles' side, built for the Mac) and a Swift client on Apple's
+  Network framework (an iPhone app's side) make a WebSocket in a mutually authenticated TLS 1.2 session, then
+  show the same 6 digits. Its first run downloads and compiles BearSSL into `out/cache`. To run it alone, and
+  with the client in an iOS simulator:
+
+  ```sh
+  node --test device/core/link/test/tls/tls.test.ts
+  TG_SIMULATOR=1 node --test device/core/link/test/tls/tls.test.ts     # or =<udid>
+  ```
+
+  The number: the goggles send SHA-256 of a random value, the phone sends its own, the goggles reveal
+  theirs; then HMAC-SHA256 over the TLS exporter (label `EXPORTER-tinkerglass-pair`, empty context),
+  keyed by it, of the SHA-256 of the goggles' and the phone's certificates, then the goggles' and the
+  phone's values; first 4 bytes big-endian mod 10^6. Without the commitment someone in between could try
+  keys until both numbers match.
 - Each extracted mod repository runs its own tests separately.
