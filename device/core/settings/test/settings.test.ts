@@ -23,10 +23,12 @@ before(() => {
   const common = [
     "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
+    "-I", join(REPO, "device/core/link"),
   ];
   for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
     execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src), join(REPO, "device/lib/ui/ui.c"),
-      join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
+      join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"),
+      join(REPO, "device/core/link/pairing.c"), join(REPO, "device/core/link/netstate.c"), "-lm", "-lpthread"], { stdio: "inherit" });
   }
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -411,15 +413,28 @@ test("a setting shows only while its when holds, as edited on the page; the focu
   const old = root(undefined, bundle(network));
   writeFileSync(join(old, "data/tinkerglass/config/network.conf"), "mode=ap\n");
   assert.match(of(last(old, RAIL), K.SUBMENU)[0].detail, /^Mode hotspot  ·  5 GHz hotspot on$/);
-  assert.deepEqual(rows(`${RAIL},OK`), ["*Mode", "5 GHz hotspot", "5 GHz channel"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT`), ["Mode", "*5 GHz hotspot", "2.4 GHz channel"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT`), ["*Mode", "Join band"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT,LEFT`), ["*Mode", "5 GHz hotspot", "2.4 GHz channel"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,RIGHT`), ["Mode", "*5 GHz hotspot", "5 GHz channel"],
+  assert.deepEqual(rows(`${RAIL},OK`), ["*Mode", "5 GHz hotspot", "5 GHz channel", "Pair a phone"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT`), ["Mode", "*5 GHz hotspot", "2.4 GHz channel", "Pair a phone"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT`), ["*Mode", "Join band", "Pair a phone"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT,LEFT`), ["*Mode", "5 GHz hotspot", "2.4 GHz channel", "Pair a phone"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,RIGHT`), ["Mode", "*5 GHz hotspot", "5 GHz channel", "Pair a phone"],
     "the channel row's edit stays, the 5 GHz one comes back");
   const r = root(undefined, bundle(network));
   run(r, `${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,UP,RIGHT,DOWN,RIGHT,BACK,BACK`);
   assert.equal(conf(r, "network"), "hotspot_5g=0\nchannel=7\nmode=join\nband=5low\n");
+});
+
+test("the Network page pairs phones, and forgets them once there are any", () => {
+  const network = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/network/mod.json"), "utf8")));
+  const r = root(undefined, bundle(network));
+  let items = last(r, `${RAIL},OK`).items;
+  assert.equal(items.find((i) => i.label === "Pair a phone")?.detail, "With the tinkerglass phone app");
+  assert.equal(items.some((i) => i.label === "Forget all phones"), false, "nothing to forget");
+  mkdirSync(join(r, "data/tinkerglass/data/link"), { recursive: true });
+  writeFileSync(join(r, "data/tinkerglass/data/link/phones"), `${"ab".repeat(32)} Phone one\n${"cd".repeat(32)} Phone two\n`);
+  items = last(r, `${RAIL},OK`).items;
+  assert.equal(items.find((i) => i.label === "Pair a phone")?.detail, "2 paired");
+  assert.ok(items.some((i) => i.label === "Forget all phones"));
 });
 
 test("System: groups actions and shows a distinct icon for each", () => {

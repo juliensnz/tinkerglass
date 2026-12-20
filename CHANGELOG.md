@@ -131,6 +131,22 @@ Newest first.
   surface (`#0c1416`) with a colored left stripe and high-contrast text so diagnostics stay
   legible under any theme.
 
+### core.link 1.3.0
+
+- Paired phones on the Network mod's Wi-Fi: a WebSocket over mutual TLS 1.2 (BearSSL, P-256) on
+  port 47810 of the Network link's address, while that link is up and a phone is paired or the
+  pairing window is open. Each binary message is one frame of the control link: the same requests,
+  events and streams as over USB. Pairing shows 6 digits on both sides, from the TLS session and a
+  committed nonce of each side, and the wearer confirms them on the goggles; the phone's
+  certificate is pinned (`data/link/phones`), and the goggles' own self-signed one is made at the
+  first start. Requests from web pages (an `Origin` header) are refused. Not validated on hardware.
+- `tg dev build` downloads and compiles a pinned BearSSL release for programs that `use` it.
+
+### core.settings 1.7.0
+
+- The Network mod's page has **Pair a phone** (the Wi-Fi to join, then the phone's 6 digits to
+  confirm) and **Forget all phones**.
+
 ### core.link 1.2.0
 
 - Streams: `StreamOpen` relays a byte stream between a client and a mod's stream socket

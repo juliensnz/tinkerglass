@@ -11,6 +11,8 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "netstate.h"
+#include "pairing.h"
 #include "tg_request.h"
 #include "tg_status.h"
 #include "tg_ui.h"
@@ -646,7 +648,7 @@ static const struct { int action, icon, danger; const char *label, *question, *c
 };
 
 /* What a page row is, for its keys */
-enum { ROW_INFO, ROW_APP, ROW_FIELD, ROW_BAR };
+enum { ROW_INFO, ROW_APP, ROW_FIELD, ROW_BAR, ROW_PAIR, ROW_FORGET };
 typedef struct { int what, i; } page_row;
 static page_row g_rows[MAX_ROWS];
 
@@ -687,6 +689,14 @@ static void build_page(frame_t *f, modset_t *m) {
                                   .value = fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,
                                   .pos = fd->kind == TG_ITEM_SLIDER ? integer(fd->value) : 0, .min = fd->min, .max = fd->max },
                  ROW_FIELD, i);
+    }
+    if (!strcmp(m->id, TG_NETWORK_MOD)) {   /* phones reach the control link over its Wi-Fi (core.link) */
+        int n = pair_phones(NULL);
+        page_add(f, (tg_ui_item){ .label = "PHONES", .kind = TG_ITEM_HEADER }, ROW_INFO, 0);
+        page_add(f, (tg_ui_item){ .label = "Pair a phone", .kind = TG_ITEM_ACTION, .icon = TG_ICON_CAST,
+                                  .detail = n > 0 ? strf("%d paired", n) : "With the tinkerglass phone app" }, ROW_PAIR, 0);
+        if (n != 0)
+            page_add(f, (tg_ui_item){ .label = "Forget all phones", .kind = TG_ITEM_ACTION, .icon = TG_ICON_PERSON }, ROW_FORGET, 0);
     }
     if (strings) {   /* held at the pane's foot, above the bar */
         page_add(f, (tg_ui_item){ .label = "SET IN THE WEB APP", .kind = TG_ITEM_HEADER }, ROW_INFO, 0);
@@ -866,6 +876,7 @@ typedef struct {
     int reload, ready, action, failed, nafter;   /* ready: the reload and its apps are prepared */
     const char *note;
     char version[64], uptime[32], storage[32];   /* version: "v" + TG_BUILD_VERSION (suffix up to 40) */
+    char paired[PAIR_NAME + 16];
     char launch[TG_REQUEST_PATH];          /* an app's request, published once the popup is gone */
     char after[MAX_AFTER * (TXT + 1)];     /* ids the reload at closing would stop: for the next UI */
     char after_req[TG_REQUEST_PATH];       /* their request to tgd, prepared */
@@ -1091,6 +1102,74 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) 
     return 0;
 }
 
+/* How the phone gets to the goggles, while the window is open. The password of a network they joined is
+ * someone else's: it is never read here. */
+static void draw_pairing(tg_ui *ui, int up, const net_link *l) {
+    char psk[TGC_CFG_VALUE] = "", text[400];
+    if (!up) {
+        tg_ui_message(ui, "Switch Network on first", "Phones reach the goggles over its Wi-Fi. Its switch is at the top of this page; BACK goes back to it.");
+        return;
+    }
+    if (l->hotspot && tgc_cfg_get(TG_NETWORK_MOD, "ap_psk", psk, sizeof psk) < 0) snprintf(psk, sizeof psk, "see this page");
+    if (l->hotspot)
+        snprintf(text, sizeof text, "Join the goggles' Wi-Fi \"%s\"%s%s with the phone, then choose Pair in the tinkerglass app. "
+                 "Goggles: %s. BACK cancels.", l->ssid, *psk ? ", password " : "", psk, l->address);
+    else
+        snprintf(text, sizeof text, "Put the phone on the Wi-Fi \"%s\", then choose Pair in the tinkerglass app. Goggles: %s. "
+                 "BACK cancels.", l->ssid, l->address);
+    tg_ui_message(ui, "Pair a phone", text);
+}
+
+/* The window stays open while this shows. A phone that asks comes up as a question with its 6 digits, which
+ * the wearer compares with the phone's: that comparison is what keeps someone in between out. 1 on exit. */
+static int pair_phone_page(tg_ui *ui, console_t *c) {
+    pair_phone all[TG_LIMIT_LINK_PHONES_MAX];
+    int before = pair_phones(NULL);
+    if (before < 0 || before >= TG_LIMIT_LINK_PHONES_MAX || pair_open() < 0) {
+        c->note = before >= TG_LIMIT_LINK_PHONES_MAX ? "Too many phones: forget them first" : "Cannot pair now";
+        c->failed = 1;
+        return 0;
+    }
+    net_link l, was;
+    int key = TG_UI_NONE, drawn = -1, asked = 0;
+    memset(&was, 0, sizeof was);
+    while (key == TG_UI_NONE && pair_is_open()) {
+        char digits[PAIR_DIGITS + 1], name[PAIR_NAME];
+        if (pair_asked(digits, name)) {
+            char text[PAIR_NAME + 64];
+            snprintf(text, sizeof text, "Pair only if \"%s\" shows %.3s %.3s.", name, digits, digits + 3);
+            int a = tg_ui_dialog(ui, "Pair this phone?", text, "Pair", "Don't pair", 0);
+            pair_answer(digits, a == 1);
+            asked = 1;
+            if (a < 0) { key = TG_UI_EXIT; break; }
+            for (int t = 0; t < 30 && pair_asked(digits, name); t++) tgc_sleep_ms(100);   /* core.link takes it */
+            drawn = -1;
+            continue;
+        }
+        int up = net_link_read(&l);
+        if (up != drawn || l.hotspot != was.hotspot || strcmp(l.ssid, was.ssid) || strcmp(l.address, was.address)) {
+            draw_pairing(ui, up, &l);
+            tg_ui_present(ui);
+            drawn = up;
+            was = l;
+        }
+        key = tg_ui_key(ui, 300);
+    }
+    pair_close();
+    int n = pair_phones(all);
+    if (n > before) { snprintf(c->paired, sizeof c->paired, "Paired with %s", all[n - 1].name); c->note = c->paired; }
+    else if (key == TG_UI_NONE || asked) { c->note = "Not paired"; c->failed = 1; }
+    return key == TG_UI_EXIT;
+}
+
+static int forget_phones(tg_ui *ui, console_t *c) {
+    int a = tg_ui_dialog(ui, "Forget all phones?", "Each phone has to pair again to reach the goggles over Wi-Fi.", "Forget", "Cancel", 1);
+    if (a != 1) return a < 0;
+    c->failed = pair_forget_all() < 0;
+    c->note = c->failed ? "Not forgotten" : "Phones forgotten";
+    return 0;
+}
+
 static int page_key(tg_ui *ui, console_t *c, int key) {
     modset_t *m = &g_mods[c->page];
     page_row r = c->field >= 0 && c->field < MAX_ROWS ? g_rows[c->field] : (page_row){ ROW_INFO, 0 };
@@ -1100,6 +1179,10 @@ static int page_key(tg_ui *ui, console_t *c, int key) {
         return 0;
     }
     if (r.what == ROW_FIELD) return page_field_key(ui, c, m, r.i, key);
+    if (r.what == ROW_PAIR || r.what == ROW_FORGET) {
+        if (key != TG_UI_OK && key != TG_UI_RIGHT) return 0;
+        return r.what == ROW_PAIR ? pair_phone_page(ui, c) : forget_phones(ui, c);
+    }
     if (r.what != ROW_APP) return 0;
     app_t *a = &g_apps[r.i];
     /* a switch takes Left and Right as a setting's switch does; an app or an action starts on OK or Right */
