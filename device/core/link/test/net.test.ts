@@ -160,6 +160,8 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     networkUp(r);
     const p = await paired(r);
     const s = await secure(HOST, p.id, p.key);
+    await s.send(frame(ClientMessage.encode({ body: { $case: "hello", value: { role: Role.PHONE_APP, protocol: PROTOCOL, client: "test" } } }).finish()));
+    await s.recv();
     const ask = async (field: number) => {           // Request{id 9, that request with nothing set}
       const tag = field < 16 ? [field << 3 | 2] : [(field << 3 | 2) & 0x7f | 0x80, field >> 4];
       await s.send(frame(Uint8Array.from([0x12, 2 + tag.length + 1, 0x08, 9, ...tag, 0])));
