@@ -120,6 +120,20 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     assert.equal(await open(), false);
   });
 
+  test("losing the network during the handshake closes the accepted connection", async () => {
+    const r = makeRoot();
+    await startLink(r);
+    const net = networkUp(r);
+    const p = await paired(r);
+    const s = await secure(HOST, p.id, p.key, PORT, async () => {
+      net.kill("SIGKILL");
+      await until(async () => !(await open()), "the listener to close");
+    });
+    try {
+      await until(() => s.sock.destroyed, "the pending connection to close", 2000);
+    } finally { await s.close(); }
+  });
+
   test("a phone pairs once with the code, then uses its own key: status, settings, schema, events", async () => {
     const r = makeRoot();
     await startLink(r);
@@ -138,6 +152,13 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     const values = (await l.getConfig("demo")).mods[0].values;
     assert.deepEqual(values.slice(0, 3), [{ key: "fast", value: "1", hidden: false }, { key: "psk", value: "", hidden: true }, { key: "name", value: "goggles", hidden: false }]);
     assert.equal((await l.getConfig()).mods[0].values[1].hidden, true);
+    // A cut just before the secret mark must never expose the stored password.
+    const settings = join(r.version, "settings");
+    const full = readFileSync(settings);
+    const field = "string\tdemo\tpsk\t\tPassword\n";
+    writeFileSync(settings, "\n".repeat(65535 - field.length) + field + "secret\tdemo\tpsk\n");
+    await assert.rejects(l.getConfig("demo"), /no settings/);
+    writeFileSync(settings, full);
     const cleared = await l.setConfig("demo", { psk: "" }, true);
     assert.deepEqual(cleared.values, [{ key: "psk", value: "", hidden: false }], "empty is not hidden");
     const manifest = JSON.parse((await l.getManifest("demo")).manifest);

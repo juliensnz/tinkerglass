@@ -40,6 +40,7 @@ typedef struct direction { uint8_t key[32]; uint64_t count; } direction;
 
 typedef struct conn {
     int slot, fd;                        /* fd: the phone's */
+    int generation;                      /* listener generation at accept */
     atomic_int used;
     char peer[INET_ADDRSTRLEN];
     direction rx, tx;
@@ -50,8 +51,7 @@ typedef struct conn {
 static net_server g_srv;
 static conn g_conn[TG_LIMIT_LINK_NET_MAX];
 static atomic_int g_stop, g_drop, g_running;       /* g_drop: the link went; counts up */
-static pthread_mutex_t g_pair_mu = PTHREAD_MUTEX_INITIALIZER;
-static char g_tried[PAIR_CODE + 1];                /* the code g_tries counts for (under g_pair_mu) */
+static char g_tried[PAIR_CODE + 1];                /* the code g_tries counts for (under pair_lock) */
 static int g_tries;
 
 static void block_signals(void) {
@@ -159,18 +159,18 @@ static void refuse(conn *c, uint8_t status) { (void)write_full(c->fd, &status, 1
  * right one is no longer told apart: several connections at once get no more tries. */
 static int pair_check(const char *code, int right) {
     char now[PAIR_CODE + 1];
-    pthread_mutex_lock(&g_pair_mu);
-    int ok = pair_code(now) && !strcmp(now, code);
+    int lock = pair_lock();
+    int ok = lock >= 0 && pair_code(now) && !strcmp(now, code);
     if (ok && !right) {
         ok = 0;
         if (strcmp(g_tried, code)) { snprintf(g_tried, sizeof g_tried, "%s", code); g_tries = 0; }
         if (++g_tries >= TG_LIMIT_LINK_PAIR_TRIES) {
-            pair_stop();
+            pair_stop_locked();
             g_tried[0] = 0;
             g_srv.log('W', "pairing ended after %d wrong codes", g_tries);
         }
     }
-    pthread_mutex_unlock(&g_pair_mu);
+    if (lock >= 0) close(lock);
     return ok;
 }
 
@@ -199,14 +199,14 @@ static void pair(conn *c, const char *code, int64_t deadline) {
     char text[PAIR_NAME], now[PAIR_CODE + 1];
     memcpy(text, name, n);
     text[n] = 0;
-    pthread_mutex_lock(&g_pair_mu);
-    int ok = pair_code(now) && !strcmp(now, code);
+    int lock = pair_lock();
+    int ok = lock >= 0 && c->generation == atomic_load(&g_drop) && pair_code(now) && !strcmp(now, code);
     if (ok && pair_add(text, &c->phone) < 0) {
         g_srv.log('E', "cannot pair \"%s\": %s", text, errno == ENOSPC ? "too many phones are paired" : strerror(errno));
         ok = 0;
     }
-    if (ok) pair_stop();
-    pthread_mutex_unlock(&g_pair_mu);
+    if (ok) pair_stop_locked();
+    if (lock >= 0) close(lock);
     if (!ok) return;
     g_srv.log('I', "paired \"%s\" at %s", text, c->peer);
     memcpy(out, c->phone.id, PAIR_ID);
@@ -299,13 +299,12 @@ static int still_paired(const conn *c) {
 static void relay(conn *c, int fd) {
     static __thread uint8_t rec[4 + RECORD_MAX + TAG], buf[RECORD_MAX];
     size_t have = 0;
-    int drop = atomic_load(&g_drop);
     int64_t checked = tgc_mono_ms();
     for (;;) {
         int stop = atomic_load(&g_stop);
         struct pollfd pf[2] = { { .fd = c->fd, .events = stop ? 0 : POLLIN }, { .fd = fd, .events = POLLIN } };
         if (poll(pf, 2, stop ? 0 : 200) < 0 && errno != EINTR) return;
-        if (atomic_load(&g_drop) != drop) return;
+        if (atomic_load(&g_drop) != c->generation) return;
         if (tgc_mono_ms() - checked > 1000) {
             if (!still_paired(c)) return;
             checked = tgc_mono_ms();
@@ -347,7 +346,7 @@ static void *conn_thread(void *arg) {
     setsockopt(c->fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
     setsockopt(c->fd, IPPROTO_TCP, TCP_KEEPINTVL, &every, sizeof every);
     setsockopt(c->fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof count);
-    if (handshake(c) && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp) == 0) {
+    if (handshake(c) && c->generation == atomic_load(&g_drop) && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp) == 0) {
         pthread_t t;
         timeouts(sp[0]);
         c->plain = sp[1];
@@ -383,6 +382,7 @@ static void accept_one(int ls, in_addr_t own) {
         return;
     }
     c->slot = (int)(c - g_conn);
+    c->generation = atomic_load(&g_drop);
     c->fd = fd;
     inet_ntop(AF_INET, &a.sin_addr, c->peer, sizeof c->peer);
     atomic_store(&c->used, 1);

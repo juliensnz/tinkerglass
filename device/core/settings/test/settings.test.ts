@@ -636,8 +636,10 @@ test("Forget all phones asks first", () => {
   writeFileSync(p.keys, PHONE);
   run(p.r, `${FORGET},OK,BACK,BACK,BACK,BACK`);
   assert.ok(existsSync(p.keys));
+  writeFileSync(p.code, "1234 99999\n");
   run(p.r, `${FORGET},OK,LEFT,OK,BACK,BACK,BACK`);
   assert.ok(!existsSync(p.keys));
+  assert.ok(!existsSync(p.code));
 });
 
 test("without the Network mod, System forgets the phones that are still paired, and then drops the row", () => {

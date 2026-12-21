@@ -570,11 +570,17 @@ int tgc_valid_relpath(const char *p) {
 
 /* ---- mod settings ------------------------------------------------------------------------- */
 
+/* Leave room for an overflow byte and the NUL. A truncated schema could
+ * include a field but omit its secret mark. */
+#define CFG_SCHEMA_CAP (65535 + 2)
 static int cfg_schema(char *buf, size_t n) {
     char p[TGC_PATH_MAX], abs[TGC_PATH_MAX];
     snprintf(abs, sizeof abs, "%s/%s", tgc_current_dir(), TG_FILE_SETTINGS);
     tgc_path(p, sizeof p, abs);
-    return tgc_read(p, buf, n) < 0 ? -1 : 0;
+    long got = tgc_read(p, buf, n);
+    if (got < 0) return -1;
+    if ((size_t)got == n - 1) { errno = EFBIG; return -1; }
+    return 0;
 }
 
 static void cfg_copy(char *dst, size_t n, const char *src, size_t len) {
@@ -586,9 +592,9 @@ static void cfg_copy(char *dst, size_t n, const char *src, size_t len) {
 /* Calls fn for each field of mod (of every mod when mod is NULL), with its live mark; stops when
  * fn returns nonzero and returns that. -1: no schema. */
 static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char *mod, void *), void *ctx) {
-    char *buf = malloc(65536);
+    char *buf = malloc(CFG_SCHEMA_CAP);
     if (!buf) return -1;
-    if (cfg_schema(buf, 65536) < 0) { free(buf); return -1; }
+    if (cfg_schema(buf, CFG_SCHEMA_CAP) < 0) { free(buf); return -1; }
     int r = 0;
     char *line = buf;
     while (line && *line && !r) {

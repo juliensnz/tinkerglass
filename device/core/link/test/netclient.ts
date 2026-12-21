@@ -71,7 +71,8 @@ class Reader {
 export interface Secure extends Pipe { sock: Socket; seal(data: Uint8Array): Buffer }
 
 /** Connects and proves the key for `id`; to pair, `id` is 8 zero bytes and `secret` the code. */
-export async function secure(address: string, id: Uint8Array, secret: Uint8Array | string, port = PORT): Promise<Secure> {
+export async function secure(address: string, id: Uint8Array, secret: Uint8Array | string, port = PORT,
+                             beforeProof?: () => Promise<void>): Promise<Secure> {
   const sock = connect(port, address);
   const reader = new Reader(sock);
   await new Promise<void>((ok, fail) => { sock.once("connect", ok); sock.once("error", fail); });
@@ -92,6 +93,7 @@ export async function secure(address: string, id: Uint8Array, secret: Uint8Array
     proof = await reader.read(32);
   }
   if (!timingSafeEqual(proof, hmac(key, "tgl1-server", id, nc, ns))) { sock.destroy(); throw new Error("these goggles do not know the key"); }
+  if (beforeProof) await beforeProof();
   if (typeof secret !== "string") sock.write(hmac(key, "tgl1-client", id, nc, ns));
   const tx = hmac(key, "tgl1-c2s", id, nc, ns), rx = hmac(key, "tgl1-s2c", id, nc, ns);
   let sent = 0n, got = 0n;

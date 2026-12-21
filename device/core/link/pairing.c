@@ -2,6 +2,8 @@
 #include "pairing.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +12,23 @@
 #include "crypto.h"
 #include "tgc.h"
 
+/* Settings and link are separate processes. Lock the stable directory inode,
+ * since the code and keys themselves are replaced by rename or removed. */
+int pair_lock(void) {
+    char p[TGC_PATH_MAX];
+    tgc_path(p, sizeof p, TG_PATH_RUN);
+    int fd = open(p, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    while (flock(fd, LOCK_EX) < 0) {
+        if (errno == EINTR) continue;
+        int e = errno;
+        close(fd);
+        errno = e;
+        return -1;
+    }
+    return fd;
+}
+
 int pair_start(char code[PAIR_CODE + 1]) {
     uint16_t r;
     do { if (link_random(&r, sizeof r) < 0) return -1; } while (r >= 60000);   /* every code as likely */
@@ -17,7 +36,12 @@ int pair_start(char code[PAIR_CODE + 1]) {
     char p[TGC_PATH_MAX], b[64];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_LINK_PAIR);
     int n = snprintf(b, sizeof b, "%s %lld\n", code, (long long)tgc_mono_ms() + TG_LIMIT_LINK_PAIR_MS);
-    return tgc_write_atomic(p, b, (size_t)n, 0600);
+    int lock = pair_lock();
+    if (lock < 0) return -1;
+    int rc = tgc_write_atomic(p, b, (size_t)n, 0600), e = errno;
+    close(lock);
+    errno = e;
+    return rc;
 }
 
 int pair_code(char code[PAIR_CODE + 1]) {
@@ -29,10 +53,17 @@ int pair_code(char code[PAIR_CODE + 1]) {
     return left > 0 && left <= TG_LIMIT_LINK_PAIR_MS;
 }
 
-void pair_stop(void) {
+int pair_stop_locked(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_LINK_PAIR);
-    unlink(p);
+    return unlink(p) < 0 && errno != ENOENT ? -1 : 0;
+}
+
+void pair_stop(void) {
+    int lock = pair_lock();
+    if (lock < 0) return;
+    pair_stop_locked();
+    close(lock);
 }
 
 static void put_hex(char *out, const uint8_t *b, size_t n) {
@@ -92,6 +123,13 @@ int pair_add(const char *name, pair_phone *out) {
 
 int pair_forget_all(void) {
     char p[TGC_PATH_MAX];
+    int lock = pair_lock();
+    if (lock < 0) return -1;
+    int rc = pair_stop_locked();
     tgc_join(p, sizeof p, TG_PATH_STATE, TG_FILE_LINK_KEYS);
-    return unlink(p) < 0 && errno != ENOENT ? -1 : 0;
+    if (!rc && unlink(p) < 0 && errno != ENOENT) rc = -1;
+    int e = errno;
+    close(lock);
+    errno = e;
+    return rc;
 }

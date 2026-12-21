@@ -24,10 +24,13 @@ int pair_start(char code[PAIR_CODE + 1]);
 /* The code a phone may pair with now; 1, or 0 when there is none. */
 int pair_code(char code[PAIR_CODE + 1]);
 void pair_stop(void);
+/* Hold the returned fd across code checks and updates. Close it to unlock. */
+int pair_lock(void);
+int pair_stop_locked(void);
 
 /* The paired phones, at most limits.link_keys_max; how many. out may be NULL. */
 int pair_phones(pair_phone *out);
-/* Remember a phone under a new id and key. 0, or -1 with errno (ENOSPC: there are too many). */
+/* With pair_lock held, remember a phone under a new id and key. 0, or -1 with errno (ENOSPC: there are too many). */
 int pair_add(const char *name, pair_phone *out);
 int pair_forget_all(void);
 
