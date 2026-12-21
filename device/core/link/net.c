@@ -66,7 +66,9 @@ static void block_signals(void) {
 static in_addr_t wanted(void) {
     net_link l;
     char code[PAIR_CODE + 1];
-    return net_link_read(&l) && (pair_phones(NULL) || pair_code(code)) ? l.addr.s_addr : INADDR_ANY;
+    if (!net_link_read(&l)) return INADDR_ANY;
+    int n = pair_phones(NULL);
+    return n > 0 || (n == 0 && pair_code(code)) ? l.addr.s_addr : INADDR_ANY;
 }
 
 /* A phone is on the link itself: the network of the address we listen on, not behind a router. */
@@ -260,6 +262,7 @@ static int handshake(conn *c) {
     }
     pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
     int n = pair_phones(all), i = 0;
+    if (n < 0) return 0;
     while (i < n && memcmp(all[i].id, seed, PAIR_ID)) i++;
     if (i == n) { refuse(c, ST_UNKNOWN); return 0; }
     c->phone = all[i];
@@ -290,6 +293,7 @@ static void *serve_thread(void *arg) {
 static int still_paired(const conn *c) {
     pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
     int n = pair_phones(all);
+    if (n < 0) return 0;
     for (int i = 0; i < n; i++)
         if (!memcmp(all[i].id, c->phone.id, PAIR_ID)) return link_ct_equal(all[i].key, c->phone.key, PAIR_KEY);
     return 0;

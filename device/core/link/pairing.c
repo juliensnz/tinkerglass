@@ -86,7 +86,9 @@ static int get_hex(const char *s, uint8_t *out, size_t n) {
 int pair_phones(pair_phone *out) {
     char p[TGC_PATH_MAX], b[LINE * TG_LIMIT_LINK_KEYS_MAX + 1], *save = NULL;
     tgc_join(p, sizeof p, TG_PATH_STATE, TG_FILE_LINK_KEYS);
-    if (tgc_read(p, b, sizeof b) <= 0) return 0;
+    long got = tgc_read(p, b, sizeof b);
+    if (got < 0) return errno == ENOENT ? 0 : -1;
+    if ((size_t)got == sizeof b - 1) { errno = EFBIG; return -1; }
     int n = 0;
     for (char *l = strtok_r(b, "\n", &save); l && n < TG_LIMIT_LINK_KEYS_MAX; l = strtok_r(NULL, "\n", &save)) {
         pair_phone x;
@@ -102,6 +104,7 @@ int pair_phones(pair_phone *out) {
 int pair_add(const char *name, pair_phone *out) {
     pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
     int n = pair_phones(all);
+    if (n < 0) return -1;
     if (n == TG_LIMIT_LINK_KEYS_MAX) { errno = ENOSPC; return -1; }
     pair_phone *x = &all[n++];
     memset(x, 0, sizeof *x);

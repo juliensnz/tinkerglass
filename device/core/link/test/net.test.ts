@@ -152,11 +152,14 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     const values = (await l.getConfig("demo")).mods[0].values;
     assert.deepEqual(values.slice(0, 3), [{ key: "fast", value: "1", hidden: false }, { key: "psk", value: "", hidden: true }, { key: "name", value: "goggles", hidden: false }]);
     assert.equal((await l.getConfig()).mods[0].values[1].hidden, true);
-    // A cut just before the secret mark must never expose the stored password.
+    // The password mark and subsequent fields can lie beyond the former 64 KiB limit.
     const settings = join(r.version, "settings");
     const full = readFileSync(settings);
-    const field = "string\tdemo\tpsk\t\tPassword\n";
-    writeFileSync(settings, "\n".repeat(65535 - field.length) + field + "secret\tdemo\tpsk\n");
+    const large = full.toString().replace("secret\tdemo", ("help\tdemo\tpsk\t" + HELP + "\n").repeat(140) + "secret\tdemo");
+    writeFileSync(settings, large);
+    assert.equal((await l.getConfig("demo")).mods[0].values[1].hidden, true);
+    assert.equal((await l.setConfig("demo", { name: "large" }, true)).values[0].value, "large");
+    writeFileSync(settings, large.slice(0, large.indexOf("secret\tdemo") + 3));
     await assert.rejects(l.getConfig("demo"), /no settings/);
     writeFileSync(settings, full);
     const cleared = await l.setConfig("demo", { psk: "" }, true);
@@ -256,6 +259,24 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
       await starts(host, "screencast.0 --usb extra", "screencast", "--usb", "extra");
       await host.close();
     } finally { clearInterval(timer); }
+  });
+
+  test("a key-file read error cannot replace the stored phones", async () => {
+    const r = makeRoot();
+    await startLink(r);
+    networkUp(r);
+    const p = await paired(r);
+    showCode(r);
+    const s = await secure(HOST, Buffer.alloc(8), CODE);
+    renameSync(r.keys, r.keys + ".saved");
+    symlinkSync(r.keys, r.keys); // ELOOP, while rename over this path would succeed
+    await s.send(Buffer.from("second"));
+    await assert.rejects(s.recv(), /closed|ECONNRESET/);
+    await s.close();
+    assert.throws(() => statSync(r.keys), { code: "ELOOP" });
+    renameSync(r.keys + ".saved", r.keys);
+    await listening();
+    await (await phone(p)).close();
   });
 
   test("wrong codes: refused, and after a few the code ends; a code runs out; bad names do not pair", async () => {

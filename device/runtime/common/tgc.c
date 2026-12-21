@@ -570,17 +570,22 @@ int tgc_valid_relpath(const char *p) {
 
 /* ---- mod settings ------------------------------------------------------------------------- */
 
-/* Leave room for an overflow byte and the NUL. A truncated schema could
- * include a field but omit its secret mark. */
-#define CFG_SCHEMA_CAP (65535 + 2)
-static int cfg_schema(char *buf, size_t n) {
+/* Read the whole generated schema. A partial read can include a field
+ * without its secret mark. Allow one extra byte to detect growth. */
+static char *cfg_schema(void) {
     char p[TGC_PATH_MAX], abs[TGC_PATH_MAX];
     snprintf(abs, sizeof abs, "%s/%s", tgc_current_dir(), TG_FILE_SETTINGS);
     tgc_path(p, sizeof p, abs);
-    long got = tgc_read(p, buf, n);
-    if (got < 0) return -1;
-    if ((size_t)got == n - 1) { errno = EFBIG; return -1; }
-    return 0;
+    struct stat st;
+    if (stat(p, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || (uintmax_t)st.st_size > SIZE_MAX - 2) return NULL;
+    size_t n = (size_t)st.st_size;
+    char *buf = malloc(n + 2);
+    if (!buf) return NULL;
+    if (tgc_read(p, buf, n + 2) != st.st_size || (n && buf[n - 1] != '\n') || memchr(buf, 0, n)) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
 }
 
 static void cfg_copy(char *dst, size_t n, const char *src, size_t len) {
@@ -592,9 +597,8 @@ static void cfg_copy(char *dst, size_t n, const char *src, size_t len) {
 /* Calls fn for each field of mod (of every mod when mod is NULL), with its live mark; stops when
  * fn returns nonzero and returns that. -1: no schema. */
 static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char *mod, void *), void *ctx) {
-    char *buf = malloc(CFG_SCHEMA_CAP);
+    char *buf = cfg_schema();
     if (!buf) return -1;
-    if (cfg_schema(buf, CFG_SCHEMA_CAP) < 0) { free(buf); return -1; }
     int r = 0;
     char *line = buf;
     while (line && *line && !r) {

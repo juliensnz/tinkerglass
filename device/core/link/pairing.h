@@ -28,7 +28,7 @@ void pair_stop(void);
 int pair_lock(void);
 int pair_stop_locked(void);
 
-/* The paired phones, at most limits.link_keys_max; how many. out may be NULL. */
+/* The paired phones, at most limits.link_keys_max; count or -1 on read failure. out may be NULL. */
 int pair_phones(pair_phone *out);
 /* With pair_lock held, remember a phone under a new id and key. 0, or -1 with errno (ENOSPC: there are too many). */
 int pair_add(const char *name, pair_phone *out);

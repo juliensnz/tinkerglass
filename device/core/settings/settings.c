@@ -901,7 +901,7 @@ static const struct { int action, icon, danger; const char *label, *question, *c
 static int system_rows(void) {
     int n = (int)(sizeof actions / sizeof actions[0]);
     for (int i = 0; i < g_nmods; i++) if (!strcmp(g_mods[i].id, TG_NETWORK_MOD)) return n - PHONE_ACTIONS;
-    return pair_phones(NULL) ? n : n - PHONE_ACTIONS;
+    return pair_phones(NULL) > 0 ? n : n - PHONE_ACTIONS;
 }
 
 /* What a page row is, for its keys */
@@ -1394,11 +1394,13 @@ static int pair_phone_page(tg_ui *ui, console_t *c) {
     pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
     char code[PAIR_CODE + 1] = "", now[PAIR_CODE + 1], psk[TGC_CFG_VALUE] = "", was_psk[TGC_CFG_VALUE] = "";
     int before = pair_phones(NULL);
+    if (before < 0) { c->note = "Cannot read paired phones"; c->failed = 1; return 0; }
     if (before == TG_LIMIT_LINK_KEYS_MAX) { c->note = "Too many phones: forget them first"; c->failed = 1; return 0; }
     net_link l, was;
     int key = TG_UI_NONE, draw = 1;
     memset(&was, 0, sizeof was);
-    while (key == TG_UI_NONE && pair_phones(NULL) <= before) {
+    int count = before;
+    while (key == TG_UI_NONE && (count = pair_phones(NULL)) >= 0 && count <= before) {
         int up = net_link_read(&l);
         psk[0] = 0;
         if (up && l.hotspot && tgc_cfg_get(TG_NETWORK_MOD, "ap_psk", psk, sizeof psk) < 0) strcpy(psk, "See Mods, Network");
@@ -1421,7 +1423,8 @@ static int pair_phone_page(tg_ui *ui, console_t *c) {
     }
     pair_stop();
     int n = pair_phones(all);
-    if (n > before) { snprintf(c->paired, sizeof c->paired, "Paired with %s", all[n - 1].name); c->note = c->paired; }
+    if (count < 0 || n < 0) { c->note = "Cannot read paired phones"; c->failed = 1; }
+    else if (n > before) { snprintf(c->paired, sizeof c->paired, "Paired with %s", all[n - 1].name); c->note = c->paired; }
     else if (key == TG_UI_NONE) { c->note = "Not paired: the code ended"; c->failed = 1; }
     return key == TG_UI_EXIT;
 }
