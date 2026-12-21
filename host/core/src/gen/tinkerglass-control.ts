@@ -58,7 +58,7 @@ import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
  *
  * Then the records, as above: the client's only one is its name (UTF-8, 1 to 40 bytes), the
  * server's is id (8 bytes) | key (32 bytes), for every later connection; then the server closes.
- * The network serves launch, status, settings, reload and power, and the status and config events;
+ * The network serves launch, status, settings, get_manifest, reload and power, plus status and config events;
  * anything else is CODE_DENIED.
  *
  * Versions: client and server speak exactly one protocol each, the highest value of `Protocol`,
