@@ -11,6 +11,13 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
+### Phone support
+
+- core.settings 1.9.0 adds Pair a phone and Forget all phones to the Network page.
+- core.link 1.3.0 lets paired phones discover the goggles with Bonjour, view status,
+  change settings and send a Screen Cast launch request over an encrypted connection.
+  The separate video stream has no password or encryption.
+
 ### Tooling
 
 - `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK

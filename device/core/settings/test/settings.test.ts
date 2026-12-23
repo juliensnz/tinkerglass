@@ -18,12 +18,13 @@ const { after, before, test } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const TMP = tmpDir("settings-");
 const BIN = join(TMP, "tinkerglass_settings");
+const NETWORK = join(TMP, "network");
 const VERSION = "0.5.0-pr-12-abc1234";
 
 before(() => {
   const common = [
     "-DTG_HOST", `-DTG_BUILD_VERSION="${VERSION}"`, "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
-    "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
+    "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"), "-I", join(REPO, "device/core/link"),
   ];
   for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
     execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src),
@@ -733,7 +734,7 @@ const runDir = (r: string, id: string) => {
 const status = (r: string, id: string, ...lines: string[]) => writeFileSync(join(runDir(r, id), "status"), lines.join("\n") + "\n");
 
 // what each frame said (TG_UI_TEXT, device/lib/ui/draw.c)
-const K = { SUBMENU: 0, TOGGLE: 1, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14, METER: 15 } as const;
+const K = { SUBMENU: 0, TOGGLE: 1, ACTION: 4, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14, METER: 15 } as const;
 interface Item { kind: number; label: string; value: string; detail: string; tag: string; dot: string; icon: number; level: number; sel: boolean; keys: string }
 interface Screen { title: string; note: string; content: boolean; live: { label: string; value: string; dot: string }[]; items: Item[] }
 function screens(r: string, keys: string, remember = false): Screen[] {
