@@ -63,8 +63,8 @@ function makeRoot(): Root {
 }
 
 const log = (r: Root) => readFileSync(join(r.dir, "data/tinkerglass/log/tinkerglass.log"), "utf8");
-async function startLink(r: Root): Promise<ChildProcess> {
-  const p = spawn(LINK, [r.version], { env: { ...process.env, TG_ROOT: r.dir }, stdio: "ignore" });
+async function startLink(r: Root, env: NodeJS.ProcessEnv = {}): Promise<ChildProcess> {
+  const p = spawn(LINK, [r.version], { env: { ...process.env, ...env, TG_ROOT: r.dir }, stdio: "ignore" });
   procs.push(p);
   await until(() => existsSync(join(r.run, "link/link.lock")), "the link");
   await sleep(100);                                // it removes an old code at its start
@@ -132,6 +132,33 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     try {
       await until(() => s.sock.destroyed, "the pending connection to close", 2000);
     } finally { await s.close(); }
+  });
+
+  test("forgetting a phone during its proof prevents session startup", async () => {
+    const r = makeRoot();
+    await startLink(r);
+    networkUp(r);
+    const p = await paired(r);
+    const s = await secure(HOST, p.id, p.key, PORT, async () => {
+      writeFileSync(r.keys, "");
+    });
+    try {
+      await until(() => s.sock.destroyed, "the forgotten connection to close", 2000);
+      assert.doesNotMatch(log(r), /phone [0-9]+:/);
+    } finally { await s.close(); }
+  });
+
+  test("directory sync failure withholds the new key and restores the previous phones", async () => {
+    const r = makeRoot();
+    await startLink(r, { TG_TEST_FSYNC_FAIL: "1" });
+    networkUp(r);
+    const previous = "01".repeat(8) + " " + "02".repeat(32) + " first\n";
+    writeFileSync(r.keys, previous);
+    showCode(r);
+    await listening();
+    await assert.rejects(pair(HOST, CODE, "second"), /closed|ECONNRESET/);
+    assert.equal(readFileSync(r.keys, "utf8"), previous);
+    assert.equal(existsSync(r.pair), false);
   });
 
   test("a phone pairs once with the code, then uses its own key: status, settings, schema, events", async () => {

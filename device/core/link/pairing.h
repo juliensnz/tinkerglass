@@ -23,7 +23,7 @@ typedef struct pair_phone {
 int pair_start(char code[PAIR_CODE + 1]);
 /* The code a phone may pair with now; 1, or 0 when there is none. */
 int pair_code(char code[PAIR_CODE + 1]);
-void pair_stop(void);
+int pair_stop(void);
 /* Hold the returned fd across code checks and updates. Close it to unlock. */
 int pair_lock(void);
 int pair_stop_locked(void);

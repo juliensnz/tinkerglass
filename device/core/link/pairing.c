@@ -59,11 +59,13 @@ int pair_stop_locked(void) {
     return unlink(p) < 0 && errno != ENOENT ? -1 : 0;
 }
 
-void pair_stop(void) {
+int pair_stop(void) {
     int lock = pair_lock();
-    if (lock < 0) return;
-    pair_stop_locked();
+    if (lock < 0) return -1;
+    int rc = pair_stop_locked(), e = errno;
     close(lock);
+    errno = e;
+    return rc;
 }
 
 static void put_hex(char *out, const uint8_t *b, size_t n) {
@@ -101,6 +103,11 @@ int pair_phones(pair_phone *out) {
     return n;
 }
 
+static int sync_state(void) {
+    char dir[TGC_PATH_MAX];
+    return tgc_fsync_dir(tgc_path(dir, sizeof dir, TG_PATH_STATE));
+}
+
 int pair_add(const char *name, pair_phone *out) {
     pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
     int n = pair_phones(all);
@@ -111,15 +118,25 @@ int pair_add(const char *name, pair_phone *out) {
     if (link_random(x->id, PAIR_ID) < 0 || link_random(x->key, PAIR_KEY) < 0) return -1;
     snprintf(x->name, sizeof x->name, "%s", name);
     char p[TGC_PATH_MAX], b[LINE * TG_LIMIT_LINK_KEYS_MAX + 1];
-    size_t len = 0;
+    size_t len = 0, previous = 0;
     for (int i = 0; i < n; i++) {
         char id[2 * PAIR_ID + 1], key[2 * PAIR_KEY + 1];
+        previous = len;
         put_hex(id, all[i].id, PAIR_ID);
         put_hex(key, all[i].key, PAIR_KEY);
         len += (size_t)snprintf(b + len, sizeof b - len, "%s %s %s\n", id, key, all[i].name);
     }
     tgc_join(p, sizeof p, TG_PATH_STATE, TG_FILE_LINK_KEYS);
     if (tgc_write_atomic(p, b, len, 0600) < 0) return -1;
+    /* Rename has already published the new key. Restore the old list before
+     * unlocking if we cannot guarantee persistence, and never send the key. */
+    if (sync_state() < 0) {
+        int e = errno;
+        if (previous ? tgc_write_atomic(p, b, previous, 0600) < 0 : unlink(p) < 0) return -1;
+        if (sync_state() < 0) return -1;
+        errno = e;
+        return -1;
+    }
     *out = *x;
     return 0;
 }
@@ -131,6 +148,7 @@ int pair_forget_all(void) {
     int rc = pair_stop_locked();
     tgc_join(p, sizeof p, TG_PATH_STATE, TG_FILE_LINK_KEYS);
     if (!rc && unlink(p) < 0 && errno != ENOENT) rc = -1;
+    if (!rc) rc = sync_state();
     int e = errno;
     close(lock);
     errno = e;

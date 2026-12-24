@@ -106,11 +106,20 @@ static int read_full(int fd, uint8_t *b, size_t n, int64_t deadline) {
     return 0;
 }
 
-/* the socket's send timeout ends it when the other side does not read */
-static int write_full(int fd, const uint8_t *b, size_t n) {
+/* Keep checking for link loss even when the peer stops draining its socket. */
+static int write_full(const conn *c, int fd, const uint8_t *b, size_t n) {
+    int64_t deadline = tgc_mono_ms() + TG_LIMIT_LINK_NET_STALL_MS;
     while (n) {
-        ssize_t k = send(fd, b, n, MSG_NOSIGNAL);
+        int64_t left = deadline - tgc_mono_ms();
+        if (left <= 0 || atomic_load(&g_drop) != c->generation) return -1;
+        ssize_t k = send(fd, b, n, MSG_NOSIGNAL | MSG_DONTWAIT);
         if (k < 0 && errno == EINTR) continue;
+        if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (atomic_load(&g_stop)) return -1;
+            struct pollfd pf = { .fd = fd, .events = POLLOUT };
+            if (poll(&pf, 1, left > 200 ? 200 : (int)left) < 0 && errno != EINTR) return -1;
+            continue;
+        }
         if (k <= 0) return -1;
         b += k;
         n -= (size_t)k;
@@ -134,7 +143,7 @@ static int send_record(conn *c, const uint8_t *data, size_t n) {
     nonce_of(&c->tx, nonce);
     c->tx.count++;
     link_aead_seal(c->tx.key, nonce, out, 4, data, n, out + 4, out + 4 + n);
-    return write_full(c->fd, out, 4 + n + TAG);
+    return write_full(c, c->fd, out, 4 + n + TAG);
 }
 
 /* a whole record (length, ciphertext, tag) into `plain`; its size, or -1 when it is not the phone's */
@@ -155,7 +164,7 @@ static void mac(const uint8_t *key, size_t keylen, const char *label, const uint
     link_hmac_sha256(key, keylen, m, l + n, out);
 }
 
-static void refuse(conn *c, uint8_t status) { (void)write_full(c->fd, &status, 1); }
+static void refuse(conn *c, uint8_t status) { (void)write_full(c, c->fd, &status, 1); }
 
 /* Whether a phone's proof for the code on the goggles is right. After a few wrong ones the code ends, and a
  * right one is no longer told apart: several connections at once get no more tries. */
@@ -163,12 +172,13 @@ static int pair_check(const char *code, int right) {
     char now[PAIR_CODE + 1];
     int lock = pair_lock();
     int ok = lock >= 0 && pair_code(now) && !strcmp(now, code);
+    if (ok && g_tries >= TG_LIMIT_LINK_PAIR_TRIES && !strcmp(g_tried, code)) ok = 0;
     if (ok && !right) {
         ok = 0;
         if (strcmp(g_tried, code)) { snprintf(g_tried, sizeof g_tried, "%s", code); g_tries = 0; }
         if (++g_tries >= TG_LIMIT_LINK_PAIR_TRIES) {
-            pair_stop_locked();
-            g_tried[0] = 0;
+            if (pair_stop_locked() < 0) g_srv.log('E', "cannot remove exhausted code: %s", strerror(errno));
+            else g_tried[0] = 0;
             g_srv.log('W', "pairing ended after %d wrong codes", g_tries);
         }
     }
@@ -203,11 +213,15 @@ static void pair(conn *c, const char *code, int64_t deadline) {
     text[n] = 0;
     int lock = pair_lock();
     int ok = lock >= 0 && c->generation == atomic_load(&g_drop) && pair_code(now) && !strcmp(now, code);
+    if (ok && g_tries >= TG_LIMIT_LINK_PAIR_TRIES && !strcmp(g_tried, code)) ok = 0;
+    if (ok && pair_stop_locked() < 0) {
+        g_srv.log('E', "cannot consume pairing code: %s", strerror(errno));
+        ok = 0;
+    }
     if (ok && pair_add(text, &c->phone) < 0) {
         g_srv.log('E', "cannot pair \"%s\": %s", text, errno == ENOSPC ? "too many phones are paired" : strerror(errno));
         ok = 0;
     }
-    if (ok) pair_stop_locked();
     if (lock >= 0) close(lock);
     if (!ok) return;
     g_srv.log('I', "paired \"%s\" at %s", text, c->peer);
@@ -230,7 +244,7 @@ static void pairing(conn *c, const char *code, const uint8_t *seed, size_t n, in
     if (link_pake_start(code, sid, 2 * NONCE, secret, share) < 0) return;
     out[0] = ST_OK;
     memcpy(out + 1, sid + NONCE, NONCE);
-    if (write_full(c->fd, out, sizeof out) < 0 || read_full(c->fd, got, sizeof got, deadline) < 0) return;
+    if (write_full(c, c->fd, out, sizeof out) < 0 || read_full(c->fd, got, sizeof got, deadline) < 0) return;
     int right = link_pake_finish(secret, got, sid, 2 * NONCE, got, share, key) == 0;
     if (right) {
         mac(key, sizeof key, "tgl1-client", seed, n, m);
@@ -241,7 +255,7 @@ static void pairing(conn *c, const char *code, const uint8_t *seed, size_t n, in
         return;
     }
     mac(key, sizeof key, "tgl1-server", seed, n, m);
-    if (write_full(c->fd, m, MAC) < 0) return;
+    if (write_full(c, c->fd, m, MAC) < 0) return;
     record_keys(c, key, seed, n);
     pair(c, code, deadline);
 }
@@ -270,7 +284,7 @@ static int handshake(conn *c) {
     out[0] = ST_OK;
     memcpy(out + 1, seed + PAIR_ID + NONCE, NONCE);
     mac(key, PAIR_KEY, "tgl1-server", seed, sizeof seed, out + 1 + NONCE);
-    if (write_full(c->fd, out, sizeof out) < 0 || read_full(c->fd, got, sizeof got, deadline) < 0) return 0;
+    if (write_full(c, c->fd, out, sizeof out) < 0 || read_full(c->fd, got, sizeof got, deadline) < 0) return 0;
     mac(key, PAIR_KEY, "tgl1-client", seed, sizeof seed, m);
     if (!link_ct_equal(m, got, MAC)) {
         g_srv.log('W', "%s: wrong key", c->peer);
@@ -329,30 +343,23 @@ static void relay(conn *c, int fd) {
         uint32_t len = record_len(rec);
         if (!len || len > RECORD_MAX) return;
         if (have < 4 + (size_t)len + TAG) continue;
-        if (open_record(c, rec, len, buf) < 0 || write_full(fd, buf, len) < 0) return;
+        if (open_record(c, rec, len, buf) < 0 || write_full(c, fd, buf, len) < 0) return;
         have = 0;
     }
-}
-
-static void timeouts(int fd) {
-    struct timeval tv = { .tv_sec = TG_LIMIT_LINK_NET_STALL_MS / 1000 };
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
 }
 
 static void *conn_thread(void *arg) {
     conn *c = arg;
     block_signals();
     int on = 1, idle = 10, every = 5, count = 3, sp[2];
-    timeouts(c->fd);
     /* a phone that left the Wi-Fi says nothing: its place is free again after about 25 s */
     setsockopt(c->fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
     setsockopt(c->fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
     setsockopt(c->fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
     setsockopt(c->fd, IPPROTO_TCP, TCP_KEEPINTVL, &every, sizeof every);
     setsockopt(c->fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof count);
-    if (handshake(c) && c->generation == atomic_load(&g_drop) && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp) == 0) {
+    if (handshake(c) && still_paired(c) && c->generation == atomic_load(&g_drop) && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp) == 0) {
         pthread_t t;
-        timeouts(sp[0]);
         c->plain = sp[1];
         g_srv.log('I', "phone %d: \"%s\" at %s", c->slot, c->phone.name, c->peer);
         if (pthread_create(&t, NULL, serve_thread, c) == 0) {
@@ -441,7 +448,10 @@ static void *listen_thread(void *arg) {
 void net_start(const net_server *s) {
     pthread_t t;
     g_srv = *s;
-    pair_stop();                         /* an earlier boot's: its end is in that boot's time */
+    if (pair_stop() < 0) {
+        g_srv.log('E', "network disabled: cannot clear old pairing code: %s", strerror(errno));
+        return;
+    }
     atomic_store(&g_running, 1);
     if (pthread_create(&t, NULL, listen_thread, NULL) == 0) pthread_detach(t);
     else { atomic_store(&g_running, 0); g_srv.log('E', "network: no thread"); }

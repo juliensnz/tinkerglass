@@ -654,6 +654,21 @@ test("without the Network mod, System forgets the phones that are still paired, 
   assert.equal(s.items.find((i) => i.sel)?.label, "Turn off permanently");
 });
 
+test("forgetting phones reports a failed directory sync even after unlink", () => {
+  const r = root(), keys = join(r, "data/tinkerglass/state/link.keys");
+  mkdirSync(dirname(keys), { recursive: true });
+  writeFileSync(keys, PHONE);
+  const old = process.env.TG_TEST_FSYNC_FAIL;
+  try {
+    process.env.TG_TEST_FSYNC_FAIL = "1";
+    assert.equal(last(r, `${SYSTEM},UP,OK,LEFT,OK`).note, "Not forgotten");
+    assert.ok(!existsSync(keys));
+  } finally {
+    if (old === undefined) delete process.env.TG_TEST_FSYNC_FAIL;
+    else process.env.TG_TEST_FSYNC_FAIL = old;
+  }
+});
+
 test("confirmation dialogs do not show navigation hints", () => {
   const dir = mkdtempSync(join(TMP, "dialog-"));
   run(root(), `${SYSTEM},OK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));

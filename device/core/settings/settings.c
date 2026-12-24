@@ -1405,7 +1405,11 @@ static int pair_phone_page(tg_ui *ui, console_t *c) {
         int up = net_link_read(&l);
         psk[0] = 0;
         if (up && l.hotspot && tgc_cfg_get(TG_NETWORK_MOD, "ap_psk", psk, sizeof psk) < 0) strcpy(psk, "See Mods, Network");
-        if (!up && *code) { pair_stop(); code[0] = 0; draw = 1; }
+        if (!up && *code) {
+            if (pair_stop() < 0) break;
+            code[0] = 0;
+            draw = 1;
+        }
         if (*code && (!pair_code(now) || strcmp(now, code))) break;
         if (up && !*code) {
             if (pair_start(code) < 0) {
@@ -1422,7 +1426,11 @@ static int pair_phone_page(tg_ui *ui, console_t *c) {
         strcpy(was_psk, psk);
         key = tg_ui_key(ui, 500);
     }
-    pair_stop();
+    if (pair_stop() < 0) {
+        tgc_log('E', "settings", "cannot cancel pairing: %s", strerror(errno));
+        c->note = "Code may still be active"; c->failed = 1;
+        return key == TG_UI_EXIT;
+    }
     int n = pair_phones(all);
     if (count < 0 || n < 0) { c->note = "Cannot read paired phones"; c->failed = 1; }
     else if (n > before) { snprintf(c->paired, sizeof c->paired, "Paired with %s", all[n - 1].name); c->note = c->paired; }
