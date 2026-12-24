@@ -11,6 +11,9 @@ export interface Bearssl { include: string[]; archive: string }
 
 const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
 const run = promisify(execFile);
+// builds share the cache and may run at once (the host tests do): each works under its own names
+// and renames what it finished into place
+const own = `${process.pid}.tmp`;
 
 export async function bearsslTree(cache: string, log: (s: string) => void): Promise<string> {
   const tarball = join(cache, basename(recipe.url));
@@ -27,17 +30,20 @@ export async function bearsslTree(cache: string, log: (s: string) => void): Prom
     const got = sha256(bytes);
     if (got !== recipe.sha256) throw new Error(`${recipe.url}: sha256 ${got}, expected ${recipe.sha256}`);
     mkdirSync(cache, { recursive: true });
-    writeFileSync(`${tarball}.tmp`, bytes);
-    renameSync(`${tarball}.tmp`, tarball);
+    writeFileSync(`${tarball}.${own}`, bytes);
+    renameSync(`${tarball}.${own}`, tarball);
   }
   const tree = join(cache, `${recipe.name}-${recipe.version}`);
   if (!existsSync(join(tree, "inc/bearssl.h"))) {
-    const tmp = join(cache, "extract-bearssl.tmp");
+    const tmp = join(cache, `extract-bearssl.${own}`);
     rmSync(tmp, { recursive: true, force: true });
     mkdirSync(tmp, { recursive: true });
     execFileSync("tar", ["-xzf", tarball, "-C", tmp]);
-    rmSync(tree, { recursive: true, force: true });
-    renameSync(join(tmp, `${recipe.name}-${recipe.version}`), tree);
+    try {
+      renameSync(join(tmp, `${recipe.name}-${recipe.version}`), tree);
+    } catch (e) {
+      if (!existsSync(join(tree, "inc/bearssl.h"))) throw e;   // else another build was first
+    }
     rmSync(tmp, { recursive: true, force: true });
   }
   return tree;
@@ -54,7 +60,7 @@ export async function ensureBearssl(cache: string, tc: Toolchain, log: (s: strin
   log(`  compiling ${recipe.name} ${recipe.version}`);
   const files = recipe.sources.flatMap((g) => globSync(g, { cwd: tree })).sort();
   if (!files.length) throw new Error(`${recipe.name}: no source files in ${tree}`);
-  const objs = join(cache, `obj-bearssl-${key}`);
+  const objs = join(cache, `obj-bearssl-${key}.${own}`);
   rmSync(objs, { recursive: true, force: true });
   mkdirSync(objs, { recursive: true });
   const inc = [...recipe.include, ...recipe.private_include].flatMap((d) => ["-I", join(tree, d)]);
@@ -72,8 +78,8 @@ export async function ensureBearssl(cache: string, tc: Toolchain, log: (s: strin
     }
   };
   await Promise.all(Array.from({ length: Math.min(availableParallelism(), files.length) }, worker));
-  execFileSync(tc.ar, ["rcs", `${archive}.tmp`, ...out]);
-  renameSync(`${archive}.tmp`, archive);
+  execFileSync(tc.ar, ["rcs", `${archive}.${own}`, ...out]);
+  renameSync(`${archive}.${own}`, archive);
   rmSync(objs, { recursive: true, force: true });
   return { include, archive };
 }
