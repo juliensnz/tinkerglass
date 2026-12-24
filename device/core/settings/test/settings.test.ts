@@ -577,7 +577,8 @@ test("Pair a phone, no link or a stale state file: no code, and what to do first
   none();
 });
 
-test("Pair a phone follows the link while it is open, and says who paired", async () => {
+for (const failed of [false, true]) test(failed ? "a failed save overrides a key left by failed rollback" :
+  "Pair a phone follows the link while it is open, and says who paired", async () => {
   const p = pairRoot(), said = join(p.r, "said.txt"), uiState = join(p.dir, "run/ui.state");
   writeFileSync(join(p.dir, "run/ui.state.req"), "t\n");
   const app = spawn(BIN, [], { env: { ...process.env, TG_ROOT: p.r, TG_UI_KEYS: "-", TG_UI_TEXT: said, TG_UI_FONTS: join(REPO, "device/lib/ui/font") }, stdio: ["pipe", "ignore", "ignore"] });
@@ -611,9 +612,10 @@ test("Pair a phone follows the link while it is open, and says who paired", asyn
     nets[1].write("home", "10.0.0.8");
     await shows("10.0.0.8");
     assert.equal(readFileSync(p.code, "utf8"), second, "another address, the same code");
+    if (failed) writeFileSync(p.code, "save-failed\n");
     writeFileSync(p.keys, PHONE);
-    rmSync(p.code);
-    await shows("Paired with My phone");
+    if (!failed) rmSync(p.code);
+    await shows(failed ? "Cannot save paired phone" : "Paired with My phone");
     app.stdin!.write("BACK\nBACK\nBACK\n");         // the page closed by itself: these leave the console
     await done;
     assert.equal(app.exitCode, 0);
@@ -661,7 +663,9 @@ test("forgetting phones reports a failed directory sync even after unlink", () =
   const old = process.env.TG_TEST_FSYNC_FAIL;
   try {
     process.env.TG_TEST_FSYNC_FAIL = "1";
-    assert.equal(last(r, `${SYSTEM},UP,OK,LEFT,OK`).note, "Not forgotten");
+    const failed = last(r, `${SYSTEM},UP,OK,LEFT,OK`);
+    assert.equal(failed.note, "Not forgotten");
+    assert.equal(failed.items.at(-1)?.label, "Forget all phones");
     assert.ok(!existsSync(keys));
   } finally {
     if (old === undefined) delete process.env.TG_TEST_FSYNC_FAIL;

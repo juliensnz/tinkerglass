@@ -158,7 +158,7 @@ describe("core.link over the network", { timeout: 90_000 }, () => {
     await listening();
     await assert.rejects(pair(HOST, CODE, "second"), /closed|ECONNRESET/);
     assert.equal(readFileSync(r.keys, "utf8"), previous);
-    assert.equal(existsSync(r.pair), false);
+    assert.equal(readFileSync(r.pair, "utf8"), "save-failed\n");
   });
 
   test("a phone pairs once with the code, then uses its own key: status, settings, schema, events", async () => {

@@ -23,6 +23,7 @@ typedef struct pair_phone {
 int pair_start(char code[PAIR_CODE + 1]);
 /* The code a phone may pair with now; 1, or 0 when there is none. */
 int pair_code(char code[PAIR_CODE + 1]);
+/* Cancel and collect the result: 1 on storage failure, 0 otherwise, -1 if cancellation failed. */
 int pair_stop(void);
 /* Hold the returned fd across code checks and updates. Close it to unlock. */
 int pair_lock(void);
@@ -30,7 +31,7 @@ int pair_stop_locked(void);
 
 /* The paired phones, at most limits.link_keys_max; count or -1 on read failure. out may be NULL. */
 int pair_phones(pair_phone *out);
-/* With pair_lock held, remember a phone under a new id and key. 0, or -1 with errno (ENOSPC: there are too many). */
+/* With pair_lock held, consume the code and remember a phone under a new id and key. 0, or -1 with errno (ENOSPC: there are too many). */
 int pair_add(const char *name, pair_phone *out);
 int pair_forget_all(void);
 

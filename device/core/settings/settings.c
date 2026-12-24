@@ -896,12 +896,14 @@ static const struct { int action, icon, danger; const char *label, *question, *c
 };
 #define PHONE_ACTIONS 2   /* the last rows of actions */
 
+static int forget_pending;   /* unlink may have succeeded while the directory sync still needs a retry */
+
 /* Pairing is on the Network mod's page, as it needs that mod's link. Without the mod, phones that are still
  * paired can be forgotten here. */
 static int system_rows(void) {
     int n = (int)(sizeof actions / sizeof actions[0]);
     for (int i = 0; i < g_nmods; i++) if (!strcmp(g_mods[i].id, TG_NETWORK_MOD)) return n - PHONE_ACTIONS;
-    return pair_phones(NULL) > 0 ? n : n - PHONE_ACTIONS;
+    return forget_pending || pair_phones(NULL) > 0 ? n : n - PHONE_ACTIONS;
 }
 
 /* What a page row is, for its keys */
@@ -1400,13 +1402,14 @@ static int pair_phone_page(tg_ui *ui, console_t *c) {
     net_link l, was;
     int key = TG_UI_NONE, draw = 1;
     memset(&was, 0, sizeof was);
-    int count = before;
+    int count = before, result = 0;
     while (key == TG_UI_NONE && (count = pair_phones(NULL)) >= 0 && count <= before) {
         int up = net_link_read(&l);
         psk[0] = 0;
         if (up && l.hotspot && tgc_cfg_get(TG_NETWORK_MOD, "ap_psk", psk, sizeof psk) < 0) strcpy(psk, "See Mods, Network");
         if (!up && *code) {
-            if (pair_stop() < 0) break;
+            result = pair_stop();
+            if (result != 0) break;
             code[0] = 0;
             draw = 1;
         }
@@ -1426,7 +1429,12 @@ static int pair_phone_page(tg_ui *ui, console_t *c) {
         strcpy(was_psk, psk);
         key = tg_ui_key(ui, 500);
     }
-    if (pair_stop() < 0) {
+    if (!result) result = pair_stop();
+    if (result > 0) {
+        c->note = "Cannot save paired phone"; c->failed = 1;
+        return key == TG_UI_EXIT;
+    }
+    if (result < 0) {
         tgc_log('E', "settings", "cannot cancel pairing: %s", strerror(errno));
         c->note = "Code may still be active"; c->failed = 1;
         return key == TG_UI_EXIT;
@@ -1441,7 +1449,8 @@ static int pair_phone_page(tg_ui *ui, console_t *c) {
 static int forget_phones(tg_ui *ui, console_t *c) {
     int a = tg_ui_dialog(ui, "Forget all phones?", "Each phone has to pair again to change settings over Wi-Fi.", "Forget", "Cancel", 1);
     if (a != 1) return a < 0;
-    c->failed = pair_forget_all() < 0;
+    forget_pending = pair_forget_all() < 0;
+    c->failed = forget_pending;
     c->note = c->failed ? "Not forgotten" : "Phones forgotten";
     return 0;
 }

@@ -59,13 +59,27 @@ int pair_stop_locked(void) {
     return unlink(p) < 0 && errno != ENOENT ? -1 : 0;
 }
 
+/* Consume the code before touching state. Until the writer clears this marker,
+ * even a key left behind by a failed rollback is not evidence of success. */
+#define SAVE_FAILED "save-failed\n"
+
+static int pair_consume_locked(void) {
+    char p[TGC_PATH_MAX];
+    tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_LINK_PAIR);
+    return tgc_write_atomic(p, SAVE_FAILED, sizeof SAVE_FAILED - 1, 0600);
+}
+
 int pair_stop(void) {
     int lock = pair_lock();
     if (lock < 0) return -1;
+    char p[TGC_PATH_MAX], b[64];
+    tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_LINK_PAIR);
+    long got = tgc_read(p, b, sizeof b);
+    int failed = got < 0 ? errno != ENOENT : !strcmp(b, SAVE_FAILED);
     int rc = pair_stop_locked(), e = errno;
     close(lock);
     errno = e;
-    return rc;
+    return rc < 0 ? rc : failed;
 }
 
 static void put_hex(char *out, const uint8_t *b, size_t n) {
@@ -109,6 +123,7 @@ static int sync_state(void) {
 }
 
 int pair_add(const char *name, pair_phone *out) {
+    if (pair_consume_locked() < 0) return -1;
     pair_phone all[TG_LIMIT_LINK_KEYS_MAX];
     int n = pair_phones(all);
     if (n < 0) return -1;
@@ -130,7 +145,7 @@ int pair_add(const char *name, pair_phone *out) {
     if (tgc_write_atomic(p, b, len, 0600) < 0) return -1;
     /* Rename has already published the new key. Restore the old list before
      * unlocking if we cannot guarantee persistence, and never send the key. */
-    if (sync_state() < 0) {
+    if (sync_state() < 0 || pair_stop_locked() < 0) {
         int e = errno;
         if (previous ? tgc_write_atomic(p, b, previous, 0600) < 0 : unlink(p) < 0) return -1;
         if (sync_state() < 0) return -1;

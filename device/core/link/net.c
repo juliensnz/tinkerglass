@@ -214,10 +214,6 @@ static void pair(conn *c, const char *code, int64_t deadline) {
     int lock = pair_lock();
     int ok = lock >= 0 && c->generation == atomic_load(&g_drop) && pair_code(now) && !strcmp(now, code);
     if (ok && g_tries >= TG_LIMIT_LINK_PAIR_TRIES && !strcmp(g_tried, code)) ok = 0;
-    if (ok && pair_stop_locked() < 0) {
-        g_srv.log('E', "cannot consume pairing code: %s", strerror(errno));
-        ok = 0;
-    }
     if (ok && pair_add(text, &c->phone) < 0) {
         g_srv.log('E', "cannot pair \"%s\": %s", text, errno == ENOSPC ? "too many phones are paired" : strerror(errno));
         ok = 0;
