@@ -92,7 +92,7 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 
 | Command | Does |
 |---|---|
-| `tg dev build [--only=a,b] [--experimental] [--no-cache] [--platform=<id>]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). Tracked alpha mods require `--experimental` or `--only`; local checkouts are included regardless of maturity. `--no-cache` compiles everything without it (release and attested builds). `--platform=<id>` builds for another DJI platform (`TG_PLATFORM`): generated contracts carry `TG_PLATFORM` and that platform's SELinux addresses, and per-platform mod contract values take that platform's |
+| `tg dev build [--only=a,b] [--experimental] [--no-cache] [--platform=<id>]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). libwebsockets and BoringSSL (`device/lib/<name>/<name>.json`) are downloaded once, checked and compiled into `out/cache`. Tracked alpha mods require `--experimental` or `--only`; local checkouts are included regardless of maturity. `--no-cache` compiles everything without it (release and attested builds). `--platform=<id>` builds for another DJI platform (`TG_PLATFORM`): generated contracts carry `TG_PLATFORM` and that platform's SELinux addresses, and per-platform mod contract values take that platform's |
 | `tg dev build --core-only` | build a platform-only bundle for marketplace composition, excluding local mods |
 | `tg web [--bundle=zip[,zip]\|--platform=<id,...>] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); alpha mods require Developer mode in the app to see them; the dev server's app also lists and installs local checkouts |
 | `tg web --local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]` | the dev server also runs a local [mod proxy](mod-proxy.md) and points the app at it; without it the app gets the public proxy from `contract/mod-proxy.json`, or `VITE_TG_MOD_PROXY` from the environment. Running vite directly: `TG_MOD_PROXY_LOCAL=1` with `TG_MOD_PROXY_PORT`, `TG_MOD_PROXY_DIR`, `TG_MOD_PROXY_CONFIG` |
@@ -466,23 +466,9 @@ reported as skipped, with the reason, where it can't run.
   is the file `$TG_ROOT/mcu`, so it outlives its process as on the goggles) and clients on the
   SDK helper: fan-out, reference counts, slow clients, every exit path of the MCU stop,
   protocol refusals, `-Z`, and the real hub under the real host `tgd`;
-- `device/core/link/test/net.test.ts`: core.link's network listener (built for the host, BearSSL
-  included) against a phone on Node's TLS: the listener's conditions, pairing (yes, no, a closed
-  window), strangers, web pages, bad frames, Forget and the link going.
-- `device/core/link/test/tls` (macOS with Xcode only): the pairing of a phone over the network, ahead of
-  core.link's listener. A BearSSL server (the goggles' side, built for the Mac) and a Swift client on Apple's
-  Network framework (an iPhone app's side) make a WebSocket in a mutually authenticated TLS 1.2 session, then
-  show the same 6 digits. Its first run downloads and compiles BearSSL into `out/cache`. To run it alone, and
-  with the client in an iOS simulator:
-
-  ```sh
-  node --test device/core/link/test/tls/tls.test.ts
-  TG_SIMULATOR=1 node --test device/core/link/test/tls/tls.test.ts     # or =<udid>
-  ```
-
-  The number: the goggles send SHA-256 of a random value, the phone sends its own, the goggles reveal
-  theirs; then HMAC-SHA256 over the TLS exporter (label `EXPORTER-tinkerglass-pair`, empty context),
-  keyed by it, of the SHA-256 of the goggles' and the phone's certificates, then the goggles' and the
-  phone's values; first 4 bytes big-endian mod 10^6. Without the commitment someone in between could try
-  keys until both numbers match.
+- `device/core/link/test/net.test.ts`: core.link's network listener (built for the host, libwebsockets
+  and BoringSSL included) against a phone on Node's TLS: the listener's conditions, pairing (yes, no, a
+  closed window, someone in between), TLS versions, large messages, strangers, web pages, bad frames,
+  Forget and the link going. The first run downloads and compiles both libraries into `out/cache`
+  (a C++ compiler is needed for BoringSSL).
 - Each extracted mod repository runs its own tests separately.

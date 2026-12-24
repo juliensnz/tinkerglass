@@ -5,19 +5,20 @@
 #ifndef LINK_NETCERT_H
 #define LINK_NETCERT_H
 
-#include <stddef.h>
+#include <openssl/ssl.h>
 #include <stdint.h>
 
-#define NETCERT_DER_MAX 512
-
 typedef struct netcert {
-    uint8_t der[NETCERT_DER_MAX];
-    size_t der_len;
-    uint8_t key[32];
-    uint8_t hash[32];                    /* SHA-256 of der */
+    X509 *cert;
+    EVP_PKEY *key;
+    uint8_t hash[32];                    /* SHA-256 of the certificate */
 } netcert;
 
-/* Loads it, or makes and stores a new one. 0, or -1 (errno) when neither works. */
+/* Loads it, or makes and stores a new one. 0, or -1 when neither works. */
 int netcert_load(netcert *c);
+/* SHA-256 of a certificate in DER. 0, or -1. */
+int netcert_hash(X509 *cert, uint8_t out[32]);
+/* Whether its key is on P-256. */
+int netcert_p256(X509 *cert);
 
 #endif

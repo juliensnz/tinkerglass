@@ -14,10 +14,10 @@ import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { INSTALLED, packageVersion, requireCheckout } from "./registry.ts";
 import { pinHost } from "./host-build.ts";
-import { ensureBearssl, type Bearssl } from "./bearssl.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
+import { ensureSdkLib, type SdkLib } from "./sdklib.ts";
 
 const API = 28;
 // code and assets on /vendor per version; tgd keeps the previous one too. fw 01.00.1600 has about
@@ -398,7 +398,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(shared ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
     const extra = shared ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
     files.set(relOut, { local: dst, mode: kind === "exe" ? "0755" : "0644", label: kind === "exe" ? "exec" : "lib" });
-    const archives = srcs.filter((s) => s.endsWith(".a"));   // an SDK library built already (bearssl)
+    const archives = srcs.filter((s) => s.endsWith(".a"));   // an SDK library built already (sdklib.ts)
     jobs.push((async () => {
       const objects = [...await allSettledOrThrow(srcs.filter((s) => !s.endsWith(".a")).map((s) => cache.object(s, flags))), ...archives];
       await cache.run(async () => {
@@ -444,8 +444,9 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
   }
   const runtimeFiles = [...files.keys()];
-  const usesBearssl = mods.some(({ manifest: m }) => [m.build?.preload, ...Object.values(m.build?.bins ?? {})].some((u) => u?.use?.includes("bearssl")));
-  const bearssl: Bearssl | null = usesBearssl ? await ensureBearssl(join(out, "cache"), { cc: tc.cc, ar: tc.ar, args: [tc.target] }, say) : null;
+  const usesLws = mods.some(({ manifest: m }) => [m.build?.preload, ...Object.values(m.build?.bins ?? {})].some((u) => u?.use?.includes("libwebsockets")));
+  const lws: SdkLib | null = usesLws
+    ? await ensureSdkLib("libwebsockets", join(out, "cache"), { cc: tc.cc, ar: tc.ar, args: [tc.target] }, say) : null;
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
@@ -461,10 +462,11 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       all.push(join(pb, "pb_common.c"), join(pb, "pb_encode.c"), join(pb, "pb_decode.c"));
       cflags.push("-I", pb);
     }
-    if (unit.use?.includes("bearssl")) {        // TLS: the pinned release (device/lib/bearssl), built once into out/cache
-      if (!bearssl) throw new Error("bearssl was not prepared");
-      all.push(bearssl.archive);
-      for (const d of bearssl.include) cflags.push("-I", d);
+    if (unit.use?.includes("libwebsockets")) {  // HTTP, WebSocket and (boringssl) TLS: pinned releases, built once into out/cache
+      if (!lws) throw new Error("libwebsockets was not prepared");
+      all.push(...lws.archives);
+      libs.push("c++_static", "c++abi");        // the little that boringssl needs of its C++ runtime, linked in
+      for (const d of lws.include) cflags.push("-I", d);
     }
     cflags.push(...contract.mod(dir));     // last: a header in gen/ cannot shadow a library's
     return [all, { ...unit, cflags, libs }];

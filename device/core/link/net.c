@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /*
- * The listener, one thread per phone: TLS 1.2 with a certificate from each side (BearSSL, P-256 only),
- * then an HTTP upgrade to a WebSocket (RFC 6455):
+ * The listener: libwebsockets on one thread, with TLS (BoringSSL) and a certificate from each side:
  *   GET /link   a paired phone: its certificate's SHA-256 is in link_phones. Then each binary message is
  *               one frame of the control link, both ways, until either side ends, the link goes or the
  *               phone is forgotten.
@@ -11,6 +10,7 @@
  *               byte: 1 paired, 0 not. The commitment leaves someone in between one guess in a million,
  *               where digits from the TLS session alone could be ground until both sides match.
  * A request with an Origin header is a web page, not an app: refused.
+ * Everything here but the serve threads runs on the listener's thread.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -18,13 +18,13 @@
 #include "net.h"
 
 #include <arpa/inet.h>
-#include <bearssl.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <ifaddrs.h>
+#include <libwebsockets.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
+#include <openssl/hmac.h>
+#include <openssl/rand.h>
+#include <openssl/sha.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -32,7 +32,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <unistd.h>
 
 #include "netcert.h"
@@ -42,551 +41,53 @@
 
 #define HDR 8                                        /* the control link's frame header (conn.c) */
 #define MSG_MAX (HDR + TG_LIMIT_LINK_STREAM_CHUNK)   /* one frame, the largest a stream sends */
-#define WS_HDR 14
 #define LABEL "EXPORTER-tinkerglass-pair"
+#define TICK_US (500 * LWS_US_PER_MS)
+#define ASK_US (100 * LWS_US_PER_MS)
 
-/* ---- the phone's certificate: any P-256 one gets through TLS, its hash decides the rest ----- */
-/* BearSSL still checks that the phone signed the handshake with the key in it. */
-typedef struct peer {
-    const br_x509_class *vtable;
-    br_x509_decoder_context dec;
-    br_sha256_context sha;
-    uint8_t hash[PAIR_HASH];
-    int certs;
-} peer;
+enum { PATH_NONE, PATH_LINK, PATH_PAIR };
+enum { P_COMMIT, P_NONCE, P_REVEAL, P_NAME, P_ASK, P_VERDICT };
 
-static void p_start_chain(const br_x509_class **c, const char *name) { (void)name; ((peer *)c)->certs = 0; }
-static void p_start_cert(const br_x509_class **c, uint32_t len) {
-    peer *p = (peer *)c;
-    (void)len;
-    if (p->certs++) return;
-    br_x509_decoder_init(&p->dec, NULL, NULL);
-    br_sha256_init(&p->sha);
-}
-static void p_append(const br_x509_class **c, const unsigned char *b, size_t n) {
-    peer *p = (peer *)c;
-    if (p->certs != 1) return;
-    br_x509_decoder_push(&p->dec, b, n);
-    br_sha256_update(&p->sha, b, n);
-}
-static void p_end_cert(const br_x509_class **c) {
-    peer *p = (peer *)c;
-    if (p->certs == 1) br_sha256_out(&p->sha, p->hash);
-}
-static const br_x509_pkey *p_pkey(const br_x509_class *const *c, unsigned *usages) {
-    if (usages) *usages = BR_KEYTYPE_SIGN;
-    return br_x509_decoder_get_pkey(&((peer *)c)->dec);
-}
-static unsigned p_end_chain(const br_x509_class **c) {
-    peer *p = (peer *)c;
-    if (!p->certs) return BR_ERR_X509_EMPTY_CHAIN;
-    const br_x509_pkey *k = br_x509_decoder_get_pkey(&p->dec);
-    if (!k) return (unsigned)br_x509_decoder_last_error(&p->dec);
-    return k->key_type == BR_KEYTYPE_EC && k->key.ec.curve == BR_EC_secp256r1 ? 0 : BR_ERR_X509_WRONG_KEY_TYPE;
-}
-static const br_x509_class peer_class = { sizeof(peer), p_start_chain, p_start_cert, p_append, p_end_cert, p_end_chain, p_pkey };
-
-/* ---- connections ----------------------------------------------------------------------------- */
-
-typedef struct conn {
-    int slot, fd;
-    atomic_int used;
+/* A phone's WebSocket: libwebsockets keeps one per connection. */
+typedef struct phone {
+    struct lws *ws;
+    struct phone *next;
+    int path;
     char addr[INET_ADDRSTRLEN];
-    br_ssl_server_context sc;
-    br_sslio_context io;
-    peer ph;
-    pair_phone phone;
-    int plain;                           /* the server's end of the socket pair */
-    int64_t deadline;                    /* of the step under way (handshake, upgrade, pairing) */
-    uint8_t buf[BR_SSL_BUFSIZE_BIDI];
-} conn;
+    uint8_t hash[PAIR_HASH];
+    pair_phone who;
+    /* /link */
+    int slot;
+    struct lws *plain;                   /* our end of the socket pair to the server */
+    uint8_t *in, *out;                   /* a message from the phone; LWS_PRE bytes and a frame from the server */
+    size_t in_n, in_off, out_n;
+    int in_whole, out_whole;
+    int64_t since;                       /* one of them has been waiting to leave since then, or 0 */
+    /* /pair */
+    int step, yes;
+    int64_t until;
+    lws_sorted_usec_list_t timer;
+    uint8_t own[32], theirs[32];
+    char name[PAIR_NAME], digits[PAIR_DIGITS + 1];
+} phone;
+
+typedef struct slot {
+    atomic_int used;
+    int n, fd;
+    char name[PAIR_NAME];
+} slot;
 
 static net_server g_srv;
 static netcert g_cert;
-static conn *g_conn;                     /* TG_LIMIT_LINK_NET_MAX of them */
-static atomic_int g_stop, g_drop, g_running, g_pairing;   /* g_drop: the link went (counts up) */
-
-static void block_signals(void) {
-    sigset_t s;
-    sigfillset(&s);
-    pthread_sigmask(SIG_BLOCK, &s, NULL);
-}
-
-/* blocking reads and writes for the steps before the relay, until c->deadline */
-static int io_read(void *ctx, unsigned char *b, size_t n) {
-    conn *c = ctx;
-    for (;;) {
-        int64_t left = c->deadline - tgc_mono_ms();
-        if (left <= 0 || atomic_load(&g_stop)) return -1;
-        struct pollfd pf = { .fd = c->fd, .events = POLLIN };
-        int r = poll(&pf, 1, left > 200 ? 200 : (int)left);
-        if (r < 0 && errno != EINTR) return -1;
-        if (r <= 0) continue;
-        ssize_t k = recv(c->fd, b, n, 0);
-        if (k < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-        return k > 0 ? (int)k : -1;
-    }
-}
-static int io_write(void *ctx, const unsigned char *b, size_t n) {
-    conn *c = ctx;
-    for (;;) {
-        int64_t left = c->deadline - tgc_mono_ms();
-        if (left <= 0 || atomic_load(&g_stop)) return -1;
-        struct pollfd pf = { .fd = c->fd, .events = POLLOUT };
-        int r = poll(&pf, 1, left > 200 ? 200 : (int)left);
-        if (r < 0 && errno != EINTR) return -1;
-        if (r <= 0) continue;
-        ssize_t k = send(c->fd, b, n, MSG_NOSIGNAL);
-        if (k < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-        return k > 0 ? (int)k : -1;
-    }
-}
-
-static br_x509_certificate g_chain;      /* g_cert's, set once by net_start */
-static br_ec_private_key g_sk;
-
-static void tls_setup(conn *c) {
-    static const uint16_t suites[] = { BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 };
-    /* BearSSL asks for a certificate only when it has an issuer to name: an empty name, which fits nobody's */
-    static unsigned char no_name[] = { 0x30, 0x00 };
-    static const br_x500_name issuers[] = { { no_name, sizeof no_name } };
-    br_ssl_engine_context *e = &c->sc.eng;
-    br_ssl_server_zero(&c->sc);
-    br_ssl_engine_set_versions(e, BR_TLS12, BR_TLS12);
-    br_ssl_engine_set_suites(e, suites, 1);
-    br_ssl_engine_set_ec(e, &br_ec_p256_m31);       /* P-256 alone: X25519 takes shares that fix the secret */
-    br_ssl_server_set_single_ec(&c->sc, &g_chain, 1, &g_sk, BR_KEYTYPE_SIGN, 0, &br_ec_p256_m31, &br_ecdsa_i31_sign_asn1);
-    br_ssl_engine_set_hash(e, br_sha256_ID, &br_sha256_vtable);
-    br_ssl_engine_set_prf_sha256(e, &br_tls12_sha256_prf);
-    br_ssl_engine_set_aes_ctr(e, &br_aes_ct64_ctr_vtable);
-    br_ssl_engine_set_ghash(e, &br_ghash_ctmul64);
-    br_ssl_engine_set_gcm(e, &br_sslrec_in_gcm_vtable, &br_sslrec_out_gcm_vtable);
-    br_ssl_engine_set_ecdsa(e, &br_ecdsa_i31_vrfy_asn1);
-    c->ph.vtable = &peer_class;
-    br_ssl_engine_set_x509(e, &c->ph.vtable);
-    br_ssl_server_set_trust_anchor_names(&c->sc, issuers, 1);
-    br_ssl_engine_add_flags(e, BR_OPT_NO_RENEGOTIATION);
-    br_ssl_engine_set_buffer(e, c->buf, sizeof c->buf, 1);
-}
-
-/* ---- the WebSocket upgrade ------------------------------------------------------------------- */
-
-enum { PATH_LINK, PATH_PAIR };
-
-static void http_status(conn *c, const char *status) {
-    char out[160];
-    int l = snprintf(out, sizeof out, "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", status);
-    if (br_sslio_write_all(&c->io, out, (size_t)l) == 0) br_sslio_flush(&c->io);
-}
-
-/* The request, and the answer to it: PATH_*, or -1 when it was turned away (and told why). */
-static int upgrade(conn *c) {
-    char req[2048], key[32] = "", out[192];
-    size_t n = 0;
-    while (n < 4 || memcmp(req + n - 4, "\r\n\r\n", 4)) {
-        if (n == sizeof req - 1) { http_status(c, "431 Request Header Fields Too Large"); return -1; }
-        if (br_sslio_read(&c->io, req + n, 1) < 0) return -1;
-        n++;
-    }
-    req[n] = 0;
-    int path = !strncmp(req, "GET /link HTTP/1.1\r\n", 20) ? PATH_LINK : !strncmp(req, "GET /pair HTTP/1.1\r\n", 20) ? PATH_PAIR : -1;
-    const char *k = strcasestr(req, "\r\nSec-WebSocket-Key:");
-    if (k) sscanf(k + 20, " %28[A-Za-z0-9+/=]", key);
-    const char *refused = path < 0 ? "404 Not Found"
-                        : strcasestr(req, "\r\nOrigin:") ? "403 Forbidden"            /* a web page, not an app */
-                        : !strcasestr(req, "\r\nUpgrade: websocket\r\n") || strlen(key) != 24 ? "400 Bad Request"
-                        : NULL;
-    if (!refused && path == PATH_LINK) {
-        int known = pair_known(c->ph.hash, &c->phone);
-        if (known <= 0) refused = known < 0 ? "503 Service Unavailable" : "403 Forbidden";
-    }
-    if (!refused && path == PATH_PAIR && !pair_is_open()) refused = "403 Forbidden";
-    if (!refused && path == PATH_PAIR && atomic_exchange(&g_pairing, 1)) refused = "409 Conflict";
-    if (refused) {
-        g_srv.log('I', "phone %d: %s refused (%.3s)", c->slot, path == PATH_PAIR ? "pairing" : "request", refused);
-        http_status(c, refused);
-        return -1;
-    }
-    uint8_t sha[20];
-    br_sha1_context h;
-    br_sha1_init(&h);
-    br_sha1_update(&h, key, 24);
-    br_sha1_update(&h, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", 36);
-    br_sha1_out(&h, sha);
-    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    char accept[29];
-    for (int i = 0, o = 0; i < 21; i += 3) {
-        uint32_t v = (uint32_t)sha[i] << 16 | (i + 1 < 20 ? sha[i + 1] << 8 : 0) | (i + 2 < 20 ? sha[i + 2] : 0);
-        for (int j = 0; j < 4; j++) accept[o++] = i * 4 / 3 + j <= 26 ? b64[v >> (18 - 6 * j) & 63] : '=';
-    }
-    accept[28] = 0;
-    int l = snprintf(out, sizeof out, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                                      "Sec-WebSocket-Accept: %s\r\n\r\n", accept);
-    if (br_sslio_write_all(&c->io, out, (size_t)l) < 0 || br_sslio_flush(&c->io) < 0) {
-        if (path == PATH_PAIR) atomic_store(&g_pairing, 0);
-        return -1;
-    }
-    return path;
-}
-
-/* ---- pairing --------------------------------------------------------------------------------- */
-
-/* One short message from the phone (masked, whole), of this opcode; its length, or -1. */
-static int ws_small(conn *c, int opcode, uint8_t *b, size_t cap) {
-    uint8_t h[6];
-    if (br_sslio_read_all(&c->io, h, 2) < 0 || h[0] != (0x80 | opcode) || !(h[1] & 0x80)) return -1;
-    size_t n = h[1] & 0x7f;
-    if (n > 125 || n > cap || br_sslio_read_all(&c->io, h + 2, 4) < 0 || (n && br_sslio_read_all(&c->io, b, n) < 0)) return -1;
-    for (size_t i = 0; i < n; i++) b[i] ^= h[2 + i % 4];
-    return (int)n;
-}
-
-static int ws_put(conn *c, const uint8_t *b, size_t n) {
-    uint8_t h[2] = { 0x82, (uint8_t)n };
-    return br_sslio_write_all(&c->io, h, 2) < 0 || br_sslio_write_all(&c->io, b, n) < 0 || br_sslio_flush(&c->io) < 0 ? -1 : 0;
-}
-
-static void sha256(const void *a, size_t n, uint8_t out[32]) {
-    br_sha256_context s;
-    br_sha256_init(&s);
-    br_sha256_update(&s, a, n);
-    br_sha256_out(&s, out);
-}
-
-/* Is the phone still there? It sends nothing while the wearer decides; anything, or its end, cancels. */
-static int phone_waits(conn *c) {
-    if (br_ssl_engine_current_state(&c->sc.eng) & BR_SSL_RECVAPP) return 0;
-    struct pollfd pf = { .fd = c->fd, .events = POLLIN };
-    return poll(&pf, 1, 0) == 0;
-}
-
-static void pair(conn *c) {
-    uint8_t own[32], commit[32], theirs[32], secret[32], mac[32], name[TG_LIMIT_LINK_PHONE_NAME_MAX + 1];
-    c->deadline = tgc_mono_ms() + TG_LIMIT_LINK_NET_HANDSHAKE_MS;
-    br_hmac_drbg_context rng;
-    const char *seeder_name;
-    br_prng_seeder seeder = br_prng_seeder_system(&seeder_name);
-    br_hmac_drbg_init(&rng, &br_sha256_vtable, NULL, 0);
-    if (!seeder || !seeder(&rng.vtable)) return;
-    br_hmac_drbg_generate(&rng, own, sizeof own);
-    sha256(own, sizeof own, commit);
-    int nl;
-    if (ws_put(c, commit, 32) < 0 || ws_small(c, 2, theirs, 32) != 32 || ws_put(c, own, 32) < 0 ||
-        (nl = ws_small(c, 1, name, sizeof name - 1)) <= 0 || !pair_valid_name((const char *)name, (size_t)nl)) {
-        g_srv.log('W', "phone %d: pairing broke off at %s", c->slot, c->addr);
-        return;
-    }
-    name[nl] = 0;
-    if (!br_ssl_key_export(&c->sc.eng, secret, sizeof secret, LABEL, "", 0)) return;
-    br_hmac_key_context k;
-    br_hmac_context h;
-    br_hmac_key_init(&k, &br_sha256_vtable, secret, sizeof secret);
-    br_hmac_init(&h, &k, 0);
-    br_hmac_update(&h, g_cert.hash, 32);
-    br_hmac_update(&h, c->ph.hash, 32);
-    br_hmac_update(&h, own, 32);
-    br_hmac_update(&h, theirs, 32);
-    br_hmac_out(&h, mac);
-    char digits[PAIR_DIGITS + 1];
-    snprintf(digits, sizeof digits, "%06u", (unsigned)(((uint32_t)mac[0] << 24 | (uint32_t)mac[1] << 16 | (uint32_t)mac[2] << 8 | mac[3]) % 1000000));
-    memset(secret, 0, sizeof secret);
-    if (pair_ask(digits, (const char *)name) < 0) return;
-    g_srv.log('I', "phone %d: \"%s\" at %s asks to pair", c->slot, name, c->addr);
-    int64_t end = tgc_mono_ms() + TG_LIMIT_LINK_PAIR_ANSWER_MS;
-    int yes = -1;
-    while (yes < 0 && tgc_mono_ms() < end && !atomic_load(&g_stop) && pair_is_open() && phone_waits(c)) {
-        yes = pair_answered(digits);
-        if (yes < 0) tgc_sleep_ms(100);
-    }
-    if (yes == 1 && pair_add(c->ph.hash, (const char *)name) < 0) {
-        g_srv.log('E', "cannot pair \"%s\": %s", name, errno == ENOSPC ? "too many phones are paired" : strerror(errno));
-        yes = 0;
-    }
-    pair_ask_clear();
-    if (yes == 1) pair_close();          /* one phone per opening */
-    g_srv.log('I', "phone %d: \"%s\" %s", c->slot, name, yes == 1 ? "paired" : yes == 0 ? "not paired" : "not answered");
-    uint8_t r = yes == 1;
-    c->deadline = tgc_mono_ms() + TG_LIMIT_LINK_NET_HANDSHAKE_MS;
-    ws_put(c, &r, 1);
-}
-
-/* ---- the relay ------------------------------------------------------------------------------- */
-
-static int still_paired(conn *c) {
-    pair_phone p;
-    return pair_known(c->ph.hash, &p) == 1;
-}
-
-/* A frame as conn.c's read_frame takes it: anything else from a phone ends its connection. */
-static int frame_ok(const uint8_t *b, size_t n) {
-    if (n < HDR || b[0] != 'T' || b[1] != 1 || b[3]) return 0;
-    uint32_t len = b[4] | (uint32_t)b[5] << 8 | (uint32_t)b[6] << 16 | (uint32_t)b[7] << 24;
-    return len == n - HDR && len <= (b[2] ? TG_LIMIT_LINK_STREAM_CHUNK : TG_LIMIT_LINK_PAYLOAD_MAX);
-}
-
-static int write_full(int fd, const uint8_t *b, size_t n) {
-    while (n) {
-        ssize_t k = send(fd, b, n, MSG_NOSIGNAL);
-        if (k < 0 && errno == EINTR) continue;
-        if (k <= 0) return -1;
-        b += k;
-        n -= (size_t)k;
-    }
-    return 0;
-}
-
-typedef struct ws_in {
-    uint8_t h[WS_HDR];
-    size_t hn, need;                     /* the frame header so far, and its size once known */
-    size_t left, off;                    /* this frame's payload: still to come, done */
-    int op, fin;                         /* this frame's */
-    int msg_op;                          /* the message under way (binary), 0 between messages */
-    size_t have;                         /* its bytes */
-    uint8_t *msg;
-    uint8_t ctl[125];                    /* a control frame's payload */
-} ws_in;
-
-/* Bytes from the phone. 0: go on; -1: the connection ends (a close, or something this side does not take).
- * A ping's pong goes to reply (*rn its size) when no other is waiting. */
-static int ws_feed(ws_in *w, const uint8_t *b, size_t n, int sp, uint8_t *reply, size_t *rn) {
-    while (n) {
-        if (!w->need || w->hn < w->need) {
-            w->h[w->hn++] = *b++;
-            n--;
-            if (w->hn == 2) {
-                size_t l = w->h[1] & 0x7f;
-                if (!(w->h[1] & 0x80) || (w->h[0] & 0x70)) return -1;   /* a client masks; no extensions */
-                w->need = 2 + (l == 126 ? 2 : l == 127 ? 8 : 0) + 4;
-            }
-            if (!w->need || w->hn < w->need) continue;
-            uint64_t l = w->h[1] & 0x7f;
-            if (l >= 126) {
-                size_t k = l == 126 ? 2 : 8;
-                l = 0;
-                for (size_t i = 0; i < k; i++) l = l << 8 | w->h[2 + i];
-            }
-            w->op = w->h[0] & 0x0f;
-            w->fin = w->h[0] & 0x80;
-            if (w->op >= 8) {
-                if (l > 125 || !w->fin) return -1;
-            } else if (w->op == 0 ? !w->msg_op : (w->msg_op || w->op != 2)) return -1;   /* binary messages only */
-            else if (w->have + l > MSG_MAX) return -1;
-            if (w->op == 2) w->msg_op = 2;
-            w->left = (size_t)l;
-            w->off = 0;
-        }
-        const uint8_t *mask = w->h + w->need - 4;
-        size_t take = w->left < n ? w->left : n;
-        for (size_t i = 0; i < take; i++) {
-            uint8_t v = b[i] ^ mask[(w->off + i) % 4];
-            if (w->op >= 8) w->ctl[w->off + i] = v;
-            else w->msg[w->have + i] = v;
-        }
-        w->off += take;
-        if (w->op < 8) w->have += take;
-        b += take;
-        n -= take;
-        w->left -= take;
-        if (w->left) continue;
-        w->hn = w->need = 0;
-        if (w->op == 8) return -1;       /* close */
-        if (w->op == 9 && !*rn) { reply[0] = 0x8a; reply[1] = (uint8_t)w->off; memcpy(reply + 2, w->ctl, w->off); *rn = 2 + w->off; }
-        if (w->op >= 8 || !w->fin) continue;
-        if (!frame_ok(w->msg, w->have) || write_full(sp, w->msg, w->have) < 0) return -1;
-        w->have = 0;
-        w->msg_op = 0;
-    }
-    return 0;
-}
-
-static size_t ws_header(uint8_t *h, size_t n) {
-    h[0] = 0x82;
-    if (n < 126) { h[1] = (uint8_t)n; return 2; }
-    if (n < 65536) { h[1] = 126; h[2] = (uint8_t)(n >> 8); h[3] = (uint8_t)n; return 4; }
-    h[1] = 127;
-    for (int i = 0; i < 8; i++) h[2 + i] = (uint8_t)((uint64_t)n >> (56 - 8 * i));
-    return 10;
-}
-
-/* Frames from the server to the phone and messages from the phone to the server, on BearSSL's engine
- * (not its blocking wrapper), so neither direction waits for the other. */
-static void relay(conn *c, int sp, int drop) {
-    br_ssl_engine_context *e = &c->sc.eng;
-    uint8_t *in = malloc(MSG_MAX), *out = malloc(WS_HDR + MSG_MAX), *frame = malloc(MSG_MAX);
-    uint8_t pong[2 + 125];
-    size_t pn = 0, olen = 0, ooff = 0, fhave = 0;
-    ws_in w = { .msg = in };
-    int64_t checked = tgc_mono_ms(), stalled = 0;
-    if (!in || !out || !frame) goto out;
-    fcntl(c->fd, F_SETFL, fcntl(c->fd, F_GETFL) | O_NONBLOCK);
-    for (;;) {
-        if (atomic_load(&g_stop) || atomic_load(&g_drop) != drop) break;
-        if (tgc_mono_ms() - checked > 1000) {
-            if (!still_paired(c)) { g_srv.log('I', "phone %d: \"%s\" was forgotten", c->slot, c->phone.name); break; }
-            checked = tgc_mono_ms();
-        }
-        unsigned st = br_ssl_engine_current_state(e);
-        if (st & BR_SSL_CLOSED) break;
-        int moved = 0;
-        if (st & BR_SSL_SENDREC) {
-            size_t n;
-            uint8_t *b = br_ssl_engine_sendrec_buf(e, &n);
-            ssize_t k = send(c->fd, b, n, MSG_NOSIGNAL);
-            if (k > 0) { br_ssl_engine_sendrec_ack(e, (size_t)k); moved = 1; stalled = 0; }
-            else if (k < 0 && errno != EAGAIN && errno != EINTR) break;
-            else if (!stalled) stalled = tgc_mono_ms();
-            else if (tgc_mono_ms() - stalled > TG_LIMIT_LINK_NET_STALL_MS) { g_srv.log('I', "phone %d: stopped reading", c->slot); break; }
-        }
-        if (st & BR_SSL_RECVAPP) {
-            size_t n;
-            uint8_t *b = br_ssl_engine_recvapp_buf(e, &n);
-            if (ws_feed(&w, b, n, sp, pong, &pn) < 0) break;
-            br_ssl_engine_recvapp_ack(e, n);
-            moved = 1;
-        }
-        if (!olen && pn) { memcpy(out, pong, pn); olen = pn; pn = 0; }
-        if (!olen) {                     /* a frame from the server, whole, then as one message */
-            size_t want = fhave < HDR ? HDR : HDR + (frame[4] | (size_t)frame[5] << 8 | (size_t)frame[6] << 16 | (size_t)frame[7] << 24);
-            if (want > MSG_MAX) break;
-            ssize_t k = want > fhave ? recv(sp, frame + fhave, want - fhave, MSG_DONTWAIT) : 0;
-            if (k == 0 && want > fhave) break;           /* the server ended this connection */
-            if (k > 0) { fhave += (size_t)k; moved = 1; }
-            else if (k < 0 && errno != EAGAIN && errno != EINTR) break;
-            if (fhave >= HDR && fhave == HDR + (frame[4] | (size_t)frame[5] << 8 | (size_t)frame[6] << 16 | (size_t)frame[7] << 24)) {
-                size_t h = ws_header(out, fhave);
-                memcpy(out + h, frame, fhave);
-                olen = h + fhave;
-                ooff = fhave = 0;
-            }
-        }
-        if (olen && (st & BR_SSL_SENDAPP)) {
-            size_t n;
-            uint8_t *b = br_ssl_engine_sendapp_buf(e, &n);
-            if (n > olen - ooff) n = olen - ooff;
-            memcpy(b, out + ooff, n);
-            br_ssl_engine_sendapp_ack(e, n);
-            ooff += n;
-            if (ooff == olen) { olen = ooff = 0; br_ssl_engine_flush(e, 0); }
-            moved = 1;
-        }
-        if (moved) continue;
-        st = br_ssl_engine_current_state(e);
-        struct pollfd pf[2] = { { .fd = c->fd, .events = (short)((st & BR_SSL_RECVREC ? POLLIN : 0) | (st & BR_SSL_SENDREC ? POLLOUT : 0)) },
-                                { .fd = sp, .events = olen ? 0 : POLLIN } };
-        if (poll(pf, 2, 200) < 0 && errno != EINTR) break;
-        if ((st & BR_SSL_RECVREC) && (pf[0].revents & (POLLIN | POLLHUP | POLLERR))) {
-            size_t n;
-            uint8_t *b = br_ssl_engine_recvrec_buf(e, &n);
-            ssize_t k = recv(c->fd, b, n, 0);
-            if (k > 0) br_ssl_engine_recvrec_ack(e, (size_t)k);
-            else if (k == 0 || (errno != EAGAIN && errno != EINTR)) break;
-        }
-    }
-out:
-    free(in);
-    free(out);
-    free(frame);
-}
-
-static void *serve_thread(void *arg) {
-    conn *c = arg;
-    block_signals();
-    g_srv.serve(c->slot, c->plain, c->phone.name);
-    close(c->plain);
-    return NULL;
-}
-
-static void *conn_thread(void *arg) {
-    conn *c = arg;
-    block_signals();
-    int on = 1, idle = 10, every = 5, count = 3, sp[2] = { -1, -1 }, drop = atomic_load(&g_drop);
-    /* a phone that left the Wi-Fi says nothing: its place is free again after about 25 s */
-    setsockopt(c->fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
-    setsockopt(c->fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
-    setsockopt(c->fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
-    setsockopt(c->fd, IPPROTO_TCP, TCP_KEEPINTVL, &every, sizeof every);
-    setsockopt(c->fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof count);
-    tls_setup(c);
-    c->deadline = tgc_mono_ms() + TG_LIMIT_LINK_NET_HANDSHAKE_MS;
-    br_sslio_init(&c->io, &c->sc.eng, io_read, c, io_write, c);
-    int path = -1;
-    if (!br_ssl_server_reset(&c->sc)) g_srv.log('E', "phone %d: cannot start TLS (no random numbers?)", c->slot);
-    else if (br_sslio_flush(&c->io) < 0) {
-        int err = br_ssl_engine_last_error(&c->sc.eng);
-        if (err != BR_ERR_IO) g_srv.log('I', "phone %d: TLS failed at %s (error %d)", c->slot, c->addr, err);
-    } else path = upgrade(c);
-    if (path == PATH_PAIR) {
-        pair(c);
-        atomic_store(&g_pairing, 0);
-    } else if (path == PATH_LINK && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp) == 0) {
-        struct timeval tv = { .tv_sec = TG_LIMIT_LINK_NET_STALL_MS / 1000 };
-        setsockopt(sp[0], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);   /* a server that stops reading */
-        pthread_t t;
-        g_srv.log('I', "phone %d: \"%s\" at %s", c->slot, c->phone.name, c->addr);
-        c->plain = sp[1];
-        if (pthread_create(&t, NULL, serve_thread, c) == 0) {
-            relay(c, sp[0], drop);
-            shutdown(sp[0], SHUT_RDWR);
-            pthread_join(t, NULL);
-        } else close(sp[1]);
-        close(sp[0]);
-    }
-    if (path >= 0) {                     /* says goodbye if it can, briefly */
-        c->deadline = tgc_mono_ms() + 500;
-        fcntl(c->fd, F_SETFL, fcntl(c->fd, F_GETFL) & ~O_NONBLOCK);
-        br_sslio_close(&c->io);
-    }
-    shutdown(c->fd, SHUT_RDWR);
-    close(c->fd);
-    memset(&c->phone, 0, sizeof c->phone);
-    memset(c->ph.hash, 0, sizeof c->ph.hash);
-    atomic_store(&c->used, 0);
-    return NULL;
-}
-
-/* ---- the listener ---------------------------------------------------------------------------- */
-
-/* The address to listen on: the Network mod's, while its link is up and a phone has a use for it. */
-static in_addr_t wanted(void) {
-    net_link l;
-    return net_link_read(&l) && (pair_phones(NULL) != 0 || pair_is_open()) ? l.addr.s_addr : INADDR_ANY;
-}
-
-/* A phone is on the link itself: the network of the address we listen on, not behind a router. */
-static int on_link(in_addr_t own, in_addr_t peer) {
-    struct ifaddrs *all, *i;
-    int ok = 0;
-    if (getifaddrs(&all) < 0) return 0;
-    for (i = all; i && !ok; i = i->ifa_next) {
-        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !i->ifa_netmask) continue;
-        in_addr_t a = ((struct sockaddr_in *)(void *)i->ifa_addr)->sin_addr.s_addr;
-        in_addr_t m = ((struct sockaddr_in *)(void *)i->ifa_netmask)->sin_addr.s_addr;
-        ok = a == own && (a & m) == (peer & m);
-    }
-    freeifaddrs(all);
-    return ok;
-}
-
-static void accept_one(int ls, in_addr_t own) {
-    struct sockaddr_in a;
-    socklen_t al = sizeof a;
-    int fd = accept4(ls, (struct sockaddr *)&a, &al, SOCK_CLOEXEC);
-    if (fd < 0) return;
-    conn *c = NULL;
-    if (on_link(own, a.sin_addr.s_addr))
-        for (int i = 0; i < TG_LIMIT_LINK_NET_MAX && !c; i++) if (!atomic_load(&g_conn[i].used)) c = &g_conn[i];
-    if (!c) { close(fd); return; }       /* nothing is said before TLS */
-    c->slot = (int)(c - g_conn);
-    c->fd = fd;
-    inet_ntop(AF_INET, &a.sin_addr, c->addr, sizeof c->addr);
-    atomic_store(&c->used, 1);
-    pthread_t t;
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-    if (pthread_create(&t, &at, conn_thread, c) != 0) { close(fd); atomic_store(&c->used, 0); }
-    pthread_attr_destroy(&at);
-}
+static slot g_slot[TG_LIMIT_LINK_NET_MAX];
+static atomic_int g_stop, g_running;
+static struct lws_context *g_ctx;
+static pthread_mutex_t g_ctx_lock = PTHREAD_MUTEX_INITIALIZER;   /* against net_stop waking it as it goes */
+static struct lws_vhost *g_vhost;        /* listens on g_on */
+static in_addr_t g_on;
+static phone *g_phones, *g_pairing;
+static lws_sorted_usec_list_t g_tick;
+static int g_said;
 
 static int port(void) {
 #ifdef TG_HOST
@@ -596,41 +97,440 @@ static int port(void) {
     return TG_LIMIT_LINK_NET_PORT;
 }
 
-static int listen_on(in_addr_t addr) {
-    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port()), .sin_addr.s_addr = addr };
-    int on = 1, fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (fd < 0) return -1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-    if (bind(fd, (struct sockaddr *)&a, sizeof a) == 0 && listen(fd, 4) == 0) return fd;
-    int e = errno;
-    close(fd);
-    errno = e;
+/* ends a connection from outside its own callbacks */
+static void drop(struct lws *w) { lws_set_timeout(w, PENDING_TIMEOUT_USER_REASON_BASE, LWS_TO_KILL_ASYNC); }
+
+/* ---- who connects ---------------------------------------------------------------------------- */
+
+/* A phone is on the link itself: the network of the address we listen on, not behind a router. */
+static int on_link(int fd) {
+    struct sockaddr_in p;
+    socklen_t pl = sizeof p;
+    struct ifaddrs *all, *i;
+    int ok = 0;
+    if (getpeername(fd, (struct sockaddr *)&p, &pl) < 0 || p.sin_family != AF_INET || getifaddrs(&all) < 0) return 0;
+    for (i = all; i && !ok; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !i->ifa_netmask) continue;
+        in_addr_t a = ((struct sockaddr_in *)(void *)i->ifa_addr)->sin_addr.s_addr;
+        in_addr_t m = ((struct sockaddr_in *)(void *)i->ifa_netmask)->sin_addr.s_addr;
+        ok = a == g_on && (a & m) == (p.sin_addr.s_addr & m);
+    }
+    freeifaddrs(all);
+    return ok;
+}
+
+/* 0, or -1: then the vhost is not served at all */
+static int tls_options(SSL_CTX *ctx) {
+    SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET | SSL_OP_NO_RENEGOTIATION);
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);   /* every connection proves its key again */
+    return SSL_CTX_use_certificate(ctx, g_cert.cert) == 1 && SSL_CTX_use_PrivateKey(ctx, g_cert.key) == 1 &&
+           SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) == 1 &&
+           SSL_CTX_set1_groups_list(ctx, "P-256") == 1 &&      /* X25519 takes shares that fix the secret */
+           SSL_CTX_set_cipher_list(ctx, "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:"
+                                        "ECDHE-ECDSA-CHACHA20-POLY1305") == 1 ? 0 : -1;
+}
+
+/* The phone's certificate, whose key TLS has checked it holds. */
+static int peer_hash(struct lws *w, uint8_t hash[PAIR_HASH]) {
+    SSL *ssl = lws_get_ssl(w);
+    X509 *x = ssl ? SSL_get_peer_certificate(ssl) : NULL;
+    int ok = x && netcert_p256(x) && netcert_hash(x, hash) == 0;
+    X509_free(x);
+    return ok ? 0 : -1;
+}
+
+static int path_of(struct lws *w) {
+    char uri[16];
+    if (lws_hdr_copy(w, uri, sizeof uri, WSI_TOKEN_GET_URI) <= 0) return PATH_NONE;
+    return !strcmp(uri, "/link") ? PATH_LINK : !strcmp(uri, "/pair") ? PATH_PAIR : PATH_NONE;
+}
+
+static slot *free_slot(void) {
+    for (int i = 0; i < TG_LIMIT_LINK_NET_MAX; i++) if (!atomic_load(&g_slot[i].used)) return &g_slot[i];
+    return NULL;
+}
+
+/* An HTTP status to turn a request away with, or 0. */
+static unsigned refusal(struct lws *w, int upgrade) {
+    uint8_t hash[PAIR_HASH];
+    pair_phone who;
+    int path = path_of(w), known;
+    if (path == PATH_NONE) return HTTP_STATUS_NOT_FOUND;
+    if (lws_hdr_total_length(w, WSI_TOKEN_ORIGIN) > 0) return HTTP_STATUS_FORBIDDEN;     /* a web page, not an app */
+    if (!upgrade) return HTTP_STATUS_BAD_REQUEST;
+    if (peer_hash(w, hash) < 0) return HTTP_STATUS_FORBIDDEN;
+    if (path == PATH_PAIR) return !pair_is_open() ? HTTP_STATUS_FORBIDDEN : g_pairing ? HTTP_STATUS_CONFLICT : 0;
+    if ((known = pair_known(hash, &who)) <= 0) return known < 0 ? HTTP_STATUS_SERVICE_UNAVAILABLE : HTTP_STATUS_FORBIDDEN;
+    return free_slot() ? 0 : HTTP_STATUS_SERVICE_UNAVAILABLE;
+}
+
+/* 0 for a request to serve, else what the callback returns */
+static int turn_away(struct lws *w, int upgrade) {
+    char addr[INET6_ADDRSTRLEN] = "";
+    if (!lws_get_ssl(w)) return -1;      /* never without TLS */
+    unsigned status = refusal(w, upgrade);
+    if (!status) return 0;
+    lws_get_peer_simple(w, addr, sizeof addr);
+    g_srv.log('I', "network: request from %s refused (%u)", addr, status);
+    if (lws_return_http_status(w, status, NULL) < 0) return -1;
+    return upgrade ? 1 : lws_http_transaction_completed(w) ? -1 : 0;
+}
+
+/* ---- pairing --------------------------------------------------------------------------------- */
+
+static int random_value(uint8_t out[32]) { return RAND_bytes(out, 32) == 1 ? 0 : -1; }
+
+static int digits_of(phone *p) {
+    uint8_t secret[32], mac[32];
+    unsigned n = 0;
+    HMAC_CTX *h = HMAC_CTX_new();
+    int ok = h && SSL_export_keying_material(lws_get_ssl(p->ws), secret, sizeof secret, LABEL, sizeof LABEL - 1, (const uint8_t *)"", 0, 1) == 1 &&
+             HMAC_Init_ex(h, secret, sizeof secret, EVP_sha256(), NULL) == 1 && HMAC_Update(h, g_cert.hash, 32) == 1 &&
+             HMAC_Update(h, p->hash, 32) == 1 && HMAC_Update(h, p->own, 32) == 1 && HMAC_Update(h, p->theirs, 32) == 1 &&
+             HMAC_Final(h, mac, &n) == 1 && n == 32;
+    HMAC_CTX_free(h);
+    OPENSSL_cleanse(secret, sizeof secret);
+    if (!ok) return -1;
+    uint32_t v = (uint32_t)mac[0] << 24 | (uint32_t)mac[1] << 16 | (uint32_t)mac[2] << 8 | mac[3];
+    snprintf(p->digits, sizeof p->digits, "%06u", (unsigned)(v % 1000000));
+    return 0;
+}
+
+static void pair_poll(lws_sorted_usec_list_t *t) {
+    phone *p = lws_container_of(t, phone, timer);
+    int yes = pair_answered(p->digits);
+    if (yes < 0 && tgc_mono_ms() < p->until && pair_is_open()) {
+        lws_sul_schedule(g_ctx, 0, &p->timer, pair_poll, ASK_US);
+        return;
+    }
+    if (yes == 1 && pair_add(p->hash, p->name) < 0) {
+        g_srv.log('E', "cannot pair \"%s\": %s", p->name, errno == ENOSPC ? "too many phones are paired" : strerror(errno));
+        yes = 0;
+    }
+    pair_ask_clear();
+    if (yes == 1) pair_close();          /* one phone per opening */
+    g_srv.log('I', "\"%s\" %s", p->name, yes == 1 ? "paired" : yes == 0 ? "not paired" : "not answered");
+    p->yes = yes == 1;
+    p->step = P_VERDICT;
+    lws_set_timeout(p->ws, PENDING_TIMEOUT_USER_REASON_BASE, TG_LIMIT_LINK_NET_HANDSHAKE_MS / 1000);
+    lws_callback_on_writable(p->ws);
+}
+
+static int pair_start(phone *p) {
+    g_pairing = p;
+    p->step = P_COMMIT;
+    if (random_value(p->own) < 0) return -1;
+    lws_set_timeout(p->ws, PENDING_TIMEOUT_USER_REASON_BASE, TG_LIMIT_LINK_NET_HANDSHAKE_MS / 1000);
+    lws_callback_on_writable(p->ws);
+    return 0;
+}
+
+static int send_small(struct lws *w, const uint8_t *b, size_t n) {
+    uint8_t m[LWS_PRE + 32];
+    memcpy(m + LWS_PRE, b, n);
+    return lws_write(w, m + LWS_PRE, n, LWS_WRITE_BINARY) < (int)n ? -1 : 0;
+}
+
+static int pair_writable(phone *p) {
+    if (p->step == P_COMMIT) {
+        uint8_t commit[32];
+        SHA256(p->own, sizeof p->own, commit);
+        p->step = P_NONCE;
+        return send_small(p->ws, commit, sizeof commit);
+    }
+    if (p->step == P_REVEAL) {
+        p->step = P_NAME;
+        return send_small(p->ws, p->own, sizeof p->own);
+    }
+    if (p->step != P_VERDICT) return 0;
+    uint8_t r = (uint8_t)p->yes;
+    send_small(p->ws, &r, 1);
+    lws_close_reason(p->ws, LWS_CLOSE_STATUS_NORMAL, NULL, 0);
     return -1;
+}
+
+/* Short messages, each whole. While the wearer decides the phone sends nothing: anything else ends it. */
+static int pair_received(phone *p, const uint8_t *b, size_t n) {
+    int whole = lws_is_first_fragment(p->ws) && lws_is_final_fragment(p->ws) && !lws_remaining_packet_payload(p->ws);
+    int binary = lws_frame_is_binary(p->ws);
+    if (whole && binary && p->step == P_NONCE && n == sizeof p->theirs) {
+        memcpy(p->theirs, b, n);
+        p->step = P_REVEAL;
+        lws_callback_on_writable(p->ws);
+        return 0;
+    }
+    if (whole && !binary && p->step == P_NAME && n < sizeof p->name && pair_valid_name((const char *)b, n)) {
+        memcpy(p->name, b, n);
+        p->name[n] = 0;
+        if (digits_of(p) < 0 || pair_ask(p->digits, p->name) < 0) return -1;
+        g_srv.log('I', "\"%s\" at %s asks to pair", p->name, p->addr);
+        p->step = P_ASK;
+        p->until = tgc_mono_ms() + TG_LIMIT_LINK_PAIR_ANSWER_MS;
+        lws_set_timeout(p->ws, NO_PENDING_TIMEOUT, 0);
+        lws_sul_schedule(g_ctx, 0, &p->timer, pair_poll, ASK_US);
+        return 0;
+    }
+    g_srv.log('W', "pairing broke off at %s", p->addr);
+    return -1;
+}
+
+static void pair_end(phone *p) {
+    lws_sul_cancel(&p->timer);
+    if (p->step == P_ASK) {
+        pair_ask_clear();
+        g_srv.log('I', "\"%s\" left before an answer", p->name);
+    }
+    if (g_pairing == p) g_pairing = NULL;
+}
+
+/* ---- the control link: messages to and from the server's socket ------------------------------- */
+
+static size_t frame_size(const uint8_t *b) {
+    return HDR + (b[4] | (size_t)b[5] << 8 | (size_t)b[6] << 16 | (size_t)b[7] << 24);
+}
+
+/* A frame as conn.c's read_frame takes it: anything else from a phone ends its connection. */
+static int frame_ok(const uint8_t *b, size_t n) {
+    return n >= HDR && b[0] == 'T' && b[1] == 1 && !b[3] && frame_size(b) == n &&
+           n - HDR <= (b[2] ? TG_LIMIT_LINK_STREAM_CHUNK : TG_LIMIT_LINK_PAYLOAD_MAX);
+}
+
+static void *serve_thread(void *arg) {
+    slot *s = arg;
+    sigset_t all;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, NULL);
+    g_srv.serve(s->n, s->fd, s->name);
+    close(s->fd);
+    atomic_store(&s->used, 0);
+    return NULL;
+}
+
+static int link_start(phone *p) {
+    int sp[2];
+    slot *s = free_slot();
+    if (pair_known(p->hash, &p->who) != 1 || !s) return -1;
+    p->in = malloc(MSG_MAX);
+    p->out = malloc(LWS_PRE + MSG_MAX);
+    if (!p->in || !p->out || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp) < 0) return -1;
+    p->plain = lws_adopt_descriptor_vhost(g_vhost, LWS_ADOPT_RAW_FILE_DESC, (lws_sock_file_fd_type){ .filefd = sp[0] }, "server", p->ws);
+    if (!p->plain) { close(sp[1]); return -1; }      /* sp[0] is closed for us */
+    lws_set_opaque_user_data(p->plain, p);
+    s->fd = sp[1];
+    memcpy(s->name, p->who.name, sizeof s->name);
+    atomic_store(&s->used, 1);
+    p->slot = s->n;
+    g_srv.log('I', "phone %d: \"%s\" at %s", s->n, s->name, p->addr);
+    pthread_t t;
+    if (pthread_create(&t, NULL, serve_thread, s) != 0) { close(sp[1]); atomic_store(&s->used, 0); return -1; }
+    pthread_detach(t);
+    lws_set_timeout(p->ws, NO_PENDING_TIMEOUT, 0);
+    return 0;
+}
+
+/* what is left of the phone's message; the phone waits while the server does not read */
+static int to_server(phone *p) {
+    while (p->in_off < p->in_n) {
+        ssize_t k = send(lws_get_socket_fd(p->plain), p->in + p->in_off, p->in_n - p->in_off, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (k < 0 && errno == EINTR) continue;
+        if (k < 0 && errno == EAGAIN) {
+            if (!p->since) p->since = tgc_mono_ms();
+            lws_rx_flow_control(p->ws, 0);
+            lws_callback_on_writable(p->plain);
+            return 0;
+        }
+        if (k <= 0) return -1;
+        p->in_off += (size_t)k;
+    }
+    p->in_n = p->in_off = 0;
+    p->in_whole = 0;
+    p->since = 0;
+    lws_rx_flow_control(p->ws, 1);
+    return 0;
+}
+
+static int link_received(phone *p, const uint8_t *b, size_t n) {
+    if (p->in_whole || !lws_frame_is_binary(p->ws) || n > MSG_MAX - p->in_n) return -1;
+    memcpy(p->in + p->in_n, b, n);
+    p->in_n += n;
+    if (!lws_is_final_fragment(p->ws) || lws_remaining_packet_payload(p->ws)) return 0;
+    if (!frame_ok(p->in, p->in_n)) return -1;
+    p->in_whole = 1;
+    return to_server(p);
+}
+
+/* The server's frames, one at a time: the next is read once the phone took this one. */
+static int from_server(phone *p) {
+    uint8_t *f = p->out + LWS_PRE;
+    while (!p->out_whole) {
+        size_t want = p->out_n < HDR ? HDR : frame_size(f);
+        if (want > MSG_MAX) return -1;
+        if (p->out_n < want) {
+            ssize_t k = recv(lws_get_socket_fd(p->plain), f + p->out_n, want - p->out_n, MSG_DONTWAIT);
+            if (k < 0 && errno == EINTR) continue;
+            if (k < 0 && errno == EAGAIN) return 0;
+            if (k <= 0) return -1;       /* the server ended this connection */
+            p->out_n += (size_t)k;
+        }
+        p->out_whole = p->out_n >= HDR && p->out_n == frame_size(f);
+    }
+    lws_rx_flow_control(p->plain, 0);
+    lws_callback_on_writable(p->ws);
+    return 0;
+}
+
+static int link_writable(phone *p) {
+    if (!p->out_whole) return 0;
+    size_t n = p->out_n;
+    p->out_n = 0;
+    p->out_whole = 0;
+    if (lws_write(p->ws, p->out + LWS_PRE, n, LWS_WRITE_BINARY) < (int)n) return -1;
+    lws_rx_flow_control(p->plain, 1);
+    return 0;
+}
+
+/* ---- callbacks ------------------------------------------------------------------------------- */
+
+static void phone_gone(phone *p) {
+    for (phone **q = &g_phones; *q; q = &(*q)->next) if (*q == p) { *q = p->next; break; }
+    if (p->path == PATH_PAIR) pair_end(p);
+    if (p->plain) {
+        lws_set_opaque_user_data(p->plain, NULL);
+        drop(p->plain);                  /* the server reads the end of its socket */
+    }
+    free(p->in);
+    free(p->out);
+    memset(p, 0, sizeof *p);
+}
+
+static int on_phone(struct lws *w, enum lws_callback_reasons why, void *user, void *in, size_t n) {
+    phone *p = user;
+    switch (why) {
+    case LWS_CALLBACK_FILTER_NETWORK_CONNECTION: return !on_link((int)(intptr_t)in);
+    case LWS_CALLBACK_OPENSSL_LOAD_EXTRA_SERVER_VERIFY_CERTS: return tls_options(user);
+    case LWS_CALLBACK_OPENSSL_PERFORM_CLIENT_CERT_VERIFICATION:
+        X509_STORE_CTX_set_error(user, X509_V_OK);   /* nobody signs a phone's certificate: its hash decides later */
+        return 0;
+    case LWS_CALLBACK_HTTP: return turn_away(w, 0);
+    case LWS_CALLBACK_HTTP_CONFIRM_UPGRADE: return turn_away(w, 1);
+    case LWS_CALLBACK_ESTABLISHED:
+        memset(p, 0, sizeof *p);
+        p->ws = w;
+        p->path = path_of(w);
+        p->next = g_phones;
+        g_phones = p;
+        lws_get_peer_simple(w, p->addr, sizeof p->addr);
+        if (peer_hash(w, p->hash) < 0) return -1;
+        return p->path == PATH_PAIR ? pair_start(p) : link_start(p);
+    case LWS_CALLBACK_RECEIVE: return p->path == PATH_PAIR ? pair_received(p, in, n) : link_received(p, in, n);
+    case LWS_CALLBACK_SERVER_WRITEABLE: return p->path == PATH_PAIR ? pair_writable(p) : link_writable(p);
+    case LWS_CALLBACK_CLOSED: phone_gone(p); return 0;
+    default: return 0;
+    }
+}
+
+/* our end of the socket pair */
+static int on_server(struct lws *w, enum lws_callback_reasons why, void *user, void *in, size_t n) {
+    phone *p = lws_get_opaque_user_data(w);
+    (void)user; (void)in; (void)n;
+    switch (why) {
+    case LWS_CALLBACK_RAW_RX_FILE: return p ? from_server(p) : -1;
+    case LWS_CALLBACK_RAW_WRITEABLE_FILE: return p ? to_server(p) : -1;
+    case LWS_CALLBACK_RAW_CLOSE_FILE:
+        if (p) { p->plain = NULL; drop(p->ws); }
+        return 0;
+    default: return 0;
+    }
+}
+
+static const struct lws_protocols PROTOCOLS[] = {
+    { .name = "phone", .callback = on_phone, .per_session_data_size = sizeof(phone), .rx_buffer_size = 4096 },
+    { .name = "server", .callback = on_server },
+    LWS_PROTOCOL_LIST_TERM
+};
+
+/* ---- the listener ---------------------------------------------------------------------------- */
+
+/* The address to listen on: the Network mod's, while its link is up and a phone has a use for it. */
+static in_addr_t wanted(void) {
+    net_link l;
+    return net_link_read(&l) && (pair_phones(NULL) != 0 || pair_is_open()) ? l.addr.s_addr : INADDR_ANY;
+}
+
+static void listen_on(struct lws_context *ctx, in_addr_t want) {
+    static char address[INET_ADDRSTRLEN];            /* the vhost keeps the pointer */
+    struct lws_context_creation_info i = {
+        .port = port(), .iface = address, .protocols = PROTOCOLS, .vhost_name = "phones",
+        /* without the first two the library serves plain HTTP: the certificate comes from tls_options */
+        .options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT | LWS_SERVER_OPTION_CREATE_VHOST_SSL_CTX |
+                   LWS_SERVER_OPTION_REQUIRE_VALID_OPENSSL_CLIENT_CERT | LWS_SERVER_OPTION_SNI_FALLBACK |
+                   LWS_SERVER_OPTION_DISABLE_IPV6 | LWS_SERVER_OPTION_FAIL_UPON_UNABLE_TO_BIND,
+        .keepalive_timeout = 2, .timeout_secs = TG_LIMIT_LINK_NET_HANDSHAKE_MS / 1000,
+    };
+    inet_ntop(AF_INET, &want, address, sizeof address);
+    g_on = want;
+    g_vhost = lws_create_vhost(ctx, &i);
+    if (g_vhost) { g_said = 0; g_srv.log('I', "network: listening on %s:%d", address, port()); return; }
+    g_on = INADDR_ANY;
+    if (!g_said++) g_srv.log('W', "network: cannot listen on %s:%d", address, port());
+}
+
+static void tick(lws_sorted_usec_list_t *t) {
+    struct lws_context *ctx = g_ctx;
+    in_addr_t want = wanted();
+    if (g_vhost && want != g_on) {
+        lws_vhost_destroy(g_vhost);      /* and its connections */
+        g_vhost = NULL;
+        g_on = INADDR_ANY;
+        g_srv.log('I', "network: closed");
+    } else if (!g_vhost && want != INADDR_ANY) listen_on(ctx, want);
+    int64_t now = tgc_mono_ms();
+    for (phone *p = g_phones; p; p = p->next) {
+        pair_phone who;
+        if (p->path != PATH_LINK) continue;
+        if (pair_known(p->hash, &who) != 1) {
+            g_srv.log('I', "phone %d: \"%s\" was forgotten", p->slot, p->who.name);
+            drop(p->ws);
+        } else if (p->since && now - p->since > TG_LIMIT_LINK_NET_STALL_MS) {
+            g_srv.log('I', "phone %d: its server stopped reading", p->slot);
+            drop(p->ws);
+        }
+    }
+    lws_sul_schedule(ctx, 0, t, tick, TICK_US);
+}
+
+static void library_log(int level, const char *line) {
+    g_srv.log(level & LLL_ERR ? 'E' : 'W', "network: %.*s", (int)strcspn(line, "\n"), line);
 }
 
 static void *listen_thread(void *arg) {
     (void)arg;
-    block_signals();
-    int ls = -1, said = 0;
-    in_addr_t on = INADDR_ANY;
-    while (!atomic_load(&g_stop)) {
-        in_addr_t want = wanted();
-        if (want != on) {
-            if (ls >= 0) { close(ls); ls = -1; atomic_fetch_add(&g_drop, 1); g_srv.log('I', "network: closed"); }
-            on = INADDR_ANY;
-            if (want == INADDR_ANY) said = 0;
-            else if ((ls = listen_on(want)) >= 0) {
-                char b[INET_ADDRSTRLEN];
-                on = want;
-                said = 0;
-                g_srv.log('I', "network: listening on %s:%d", inet_ntop(AF_INET, &want, b, sizeof b), port());
-            } else if (!said++) g_srv.log('W', "network: cannot listen: %s", strerror(errno));
-        }
-        if (ls < 0) { tgc_sleep_ms(500); continue; }
-        struct pollfd pf = { .fd = ls, .events = POLLIN };
-        if (poll(&pf, 1, 500) > 0) accept_one(ls, on);
+    sigset_t all;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, NULL);
+    lws_set_log_level(LLL_ERR | LLL_WARN, library_log);
+    struct sigaction pipe_was;
+    sigaction(SIGPIPE, NULL, &pipe_was);
+    struct lws_context *ctx = lws_create_context(&(struct lws_context_creation_info){
+        .options = LWS_SERVER_OPTION_EXPLICIT_VHOSTS | LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT,
+        .protocols = PROTOCOLS,
+        /* a phone that left the Wi-Fi says nothing: its place is free again after about 25 s */
+        .ka_time = 10, .ka_probes = 3, .ka_interval = 5,
+        .fd_limit_per_thread = 32,
+    });
+    sigaction(SIGPIPE, &pipe_was, NULL);             /* the library ignores it for the process, and so for every child */
+    if (!ctx) g_srv.log('E', "network: cannot start");
+    else {
+        pthread_mutex_lock(&g_ctx_lock);
+        g_ctx = ctx;
+        pthread_mutex_unlock(&g_ctx_lock);
+        lws_sul_schedule(ctx, 0, &g_tick, tick, 1);
+        while (!atomic_load(&g_stop) && lws_service(ctx, 0) >= 0) {}
+        pthread_mutex_lock(&g_ctx_lock);
+        g_ctx = NULL;
+        pthread_mutex_unlock(&g_ctx_lock);
+        lws_context_destroy(ctx);
     }
-    if (ls >= 0) close(ls);
     atomic_store(&g_running, 0);
     return NULL;
 }
@@ -638,11 +538,8 @@ static void *listen_thread(void *arg) {
 void net_start(const net_server *s) {
     g_srv = *s;
     pair_close();                        /* an earlier session's window and question */
-    if (netcert_load(&g_cert) < 0) { g_srv.log('E', "network: no certificate: %s", strerror(errno)); return; }
-    g_chain = (br_x509_certificate){ g_cert.der, g_cert.der_len };
-    g_sk = (br_ec_private_key){ BR_EC_secp256r1, g_cert.key, sizeof g_cert.key };
-    g_conn = calloc(TG_LIMIT_LINK_NET_MAX, sizeof *g_conn);
-    if (!g_conn) { g_srv.log('E', "network: no memory"); return; }
+    if (netcert_load(&g_cert) < 0) { g_srv.log('E', "network: no certificate"); return; }
+    for (int i = 0; i < TG_LIMIT_LINK_NET_MAX; i++) g_slot[i].n = i;
     atomic_store(&g_running, 1);
     pthread_t t;
     if (pthread_create(&t, NULL, listen_thread, NULL) == 0) pthread_detach(t);
@@ -651,9 +548,12 @@ void net_start(const net_server *s) {
 
 void net_stop(void) {
     atomic_store(&g_stop, 1);
+    pthread_mutex_lock(&g_ctx_lock);
+    if (g_ctx) lws_cancel_service(g_ctx);
+    pthread_mutex_unlock(&g_ctx_lock);
     for (int t = 0; t < 100; t++) {
         int left = atomic_load(&g_running);
-        for (int i = 0; g_conn && i < TG_LIMIT_LINK_NET_MAX; i++) left += atomic_load(&g_conn[i].used);
+        for (int i = 0; i < TG_LIMIT_LINK_NET_MAX; i++) left += atomic_load(&g_slot[i].used);
         if (!left) return;
         tgc_sleep_ms(10);
     }

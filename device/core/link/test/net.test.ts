@@ -6,9 +6,11 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { connect as tcp, type AddressInfo } from "node:net";
+import { connect, createServer, type TLSSocket } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { linuxC } from "../../../../host/testing.ts";
-import { buildHostLink, fakeMem, hostBearssl, MEM_B } from "../../../runtime/tgd/test/hostbuild.ts";
+import { buildHostLink, fakeMem, hostLws, MEM_B } from "../../../runtime/tgd/test/hostbuild.ts";
 import { ControlLink, Role } from "../../../../host/core/src/link.ts";
 import { killAll, tmpDir } from "../../../../host/leftovers.ts";
 import { identity, Phone, type Identity } from "./phone.ts";
@@ -29,10 +31,10 @@ let nextPort = 20000 + Math.floor(Math.random() * 20000);
 
 before(() => {
   buildHostLink(REPO, LINK);
-  const ssl = hostBearssl(REPO), link = join(REPO, "device/core/link");
+  const lws = hostLws(REPO), link = join(REPO, "device/core/link");
   execFileSync("cc", ["-DTG_HOST", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-format-truncation", "-std=gnu11", "-I", join(REPO, "device/sdk"),
     "-I", join(REPO, "device/runtime/common"), "-I", link,
-    ...ssl.include.flatMap((d) => ["-I", d]), "-o", CERT, join(link, "test/netcert_driver.c"), join(link, "netcert.c"), join(REPO, "device/runtime/common/tgc.c"), ssl.archive],
+    ...lws.include.flatMap((d) => ["-isystem", d]), "-o", CERT, join(link, "test/netcert_driver.c"), join(link, "netcert.c"), join(REPO, "device/runtime/common/tgc.c"), ...lws.archives, "-lstdc++", "-lpthread"],
   { stdio: "inherit" });
   // the Network mod's holder: a process named "network" (its state file names its pid and start time)
   writeFileSync(`${HOLDER}.c`, "#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n");
@@ -164,6 +166,87 @@ describe("core.link on the network", { timeout: 120000 }, () => {
     assert.equal(asked(g), "", "the question is gone with the window");
     p2.close();
     assert.equal(seen.length, 2);
+  });
+
+  test("someone in between makes the two sides show different digits", async () => {
+    const g = await goggles(), id = newPhone(), fake = newPhone();
+    openWindow(g);
+    await until(() => listening(g), 5000, "the listener");
+    // takes the phone's connection with its own certificate, and passes everything on in a session of its own
+    const between = createServer({ cert: fake.cert, key: fake.key, requestCert: true, rejectUnauthorized: false }, (phone: TLSSocket) => {
+      const real = connect({ host: "127.0.0.1", port: g.port, cert: fake.cert, key: fake.key, rejectUnauthorized: false });
+      phone.pipe(real).pipe(phone);
+      for (const s of [phone, real]) s.on("error", () => { phone.destroy(); real.destroy(); });
+    });
+    await new Promise<void>((ok) => between.listen(0, "127.0.0.1", ok));
+    try {
+      const p = await Phone.open((between.address() as AddressInfo).port, id, "/pair");
+      let shown = "", there = "";
+      const r = await p.pair(id, "Test phone", (digits) => {
+        shown = digits;
+        void until(() => asked(g) !== "", 5000, "the question").then(() => { there = asked(g).split("\t")[0]; answer(g, there, false); });
+      });
+      assert.match(there, /^\d{6}$/);
+      assert.notEqual(shown, there);
+      assert.equal(r.paired, false);
+      p.close();
+    } finally { between.close(); }
+  });
+
+  test("TLS 1.2 and 1.3 on P-256, and nothing else", async () => {
+    const g = await goggles(), id = newPhone();
+    for (const version of ["TLSv1.2", "TLSv1.3"] as const) {
+      openWindow(g);
+      await until(() => listening(g), 5000, "the listener");
+      const p = await Phone.open(g.port, id, "/pair", "", { minVersion: version, maxVersion: version });
+      const r = await p.pair(id, version, (digits) => { void until(() => asked(g) === `${digits}\t${version}\n`, 5000, "the same digits").then(() => answer(g, digits, true)); });
+      assert.equal(r.paired, true, version);
+      assert.equal(p.sock.getProtocol(), version);
+      p.close();
+      const l = await Phone.open(g.port, id, "/link", "", { minVersion: version, maxVersion: version });
+      await new ControlLink(l.pipe()).hello(Role.CLI, "net test");
+      l.close();
+    }
+    await assert.rejects(Phone.open(g.port, id, "/link", "", { ecdhCurve: "X25519" }));
+    const plain = await new Promise<string>((ok) => {
+      const s = tcp(g.port, "127.0.0.1", () => s.write("GET /link HTTP/1.1\r\nHost: goggles\r\n\r\n"));
+      let got = "";
+      s.on("data", (d) => { got += d.toString("latin1"); });
+      s.on("error", () => {});
+      s.on("close", () => ok(got));
+    });
+    assert.doesNotMatch(plain, /HTTP/, "nothing without TLS");
+    await assert.rejects(async () => {               // no certificate: TLS 1.3 tells the phone only when it reads
+      const p = await Phone.open(g.port, { ...id, cert: "", key: "" }, "/link", "", { cert: undefined, key: undefined });
+      assert.equal(p.status, 0);
+    });
+  });
+
+  test("large messages both ways, and only so many phones at once", async () => {
+    const g = await goggles(), id = newPhone();
+    await pairPhone(g, id);
+    const file = join(g.dir, "data/tinkerglass/big"), bytes = Buffer.alloc(200_000, "0123456789abcdef");
+    writeFileSync(file, bytes);
+    const open = async () => {
+      const p = await Phone.open(g.port, id, "/link");
+      assert.equal(p.status, 101);
+      const link = new ControlLink(p.pipe());
+      await link.hello(Role.CLI, "net test");
+      return { p, link };
+    };
+    const both = [await open(), await open()];
+    assert.equal((await Phone.open(g.port, id, "/link")).status, 503, "a third phone");
+    await Promise.all(both.map(async ({ link }, n) => {
+      const got = await link.readWhole("/data/tinkerglass/big");
+      assert.ok(got && Buffer.from(got).equals(bytes), "read whole");
+      await link.writeFile(`/data/tinkerglass/copy${n}`, bytes);
+      assert.ok(readFileSync(`${file.slice(0, -3)}copy${n}`).equals(bytes), "written whole");
+    }));
+    both[0].p.close();
+    await sleep(500);
+    const again = await open();
+    again.p.close();
+    both[1].p.close();
   });
 
   test("turns away strangers, web pages, a closed window and bad frames", async () => {

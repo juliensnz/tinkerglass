@@ -15,7 +15,7 @@
           "../../runtime/tgd/tree.c", "../../runtime/tgd/boot.c", "../../runtime/tgd/usb.c",
           "../../runtime/tgd/selinux.c"],
         "include": ["gen", "../../runtime/tgd"],
-        "use": ["nanopb", "bearssl"]
+        "use": ["nanopb", "libwebsockets"]
       }
     }
   }

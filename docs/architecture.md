@@ -697,8 +697,9 @@ A phone has no USB access to the goggles, so `core.link` also listens on the net
 ([net.c](../device/core/link/net.c)): TCP `limits.link_net_port` on the address of the Network
 mod's link (its state file names it and a live holder), only while that link is up and a phone is
 paired or the pairing window is open, for at most `limits.link_net_max` phones at once, and only
-for peers on the link's own subnet. Each connection is TLS 1.2 with a certificate from each side
-(BearSSL; ECDHE and ECDSA on P-256 only, AES-128-GCM), then an HTTP upgrade to a WebSocket. A request
+for peers on the link's own subnet. Each connection is TLS 1.2 or 1.3 with a certificate from each side
+(ECDHE and ECDSA on P-256 only), then an HTTP upgrade to a WebSocket. libwebsockets serves both, on
+BoringSSL ([sdklib.ts](../host/cli/src/sdklib.ts) builds the pinned releases); plain HTTP is never answered. A request
 with an `Origin` header comes from a web page and is refused: the web app does not use this path,
 since a page can neither pin a certificate nor read the TLS session's secret.
 
@@ -725,8 +726,7 @@ since a page can neither pin a certificate nor read the TLS session's secret.
   forgotten (looked at every second); **Forget all phones** removes them all.
 
 Discovery is the Network mod's: its mDNS responder answers for `<hostname>.local`. The
-[pairing test](../device/core/link/test/tls) checks the same exchange against an iPhone's TLS (the
-Network framework) on a Mac.
+iPhone app's own test (`RealLinkTests` in its repository) runs the exchange on Apple's TLS.
 
 ### Changes: requests that run tgd
 

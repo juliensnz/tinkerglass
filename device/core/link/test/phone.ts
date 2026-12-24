@@ -1,7 +1,7 @@
-// A phone for the tests of core.link on the network (net.test.ts): TLS 1.2 with its own certificate, a
+// A phone for the tests of core.link on the network (net.test.ts): TLS with its own certificate, a
 // WebSocket (RFC 6455) in it, the pairing of net.c, and a Pipe for ControlLink once paired.
 import { createHash, createHmac, createPrivateKey, randomBytes, X509Certificate } from "node:crypto";
-import { connect, type TLSSocket } from "node:tls";
+import { connect, type ConnectionOptions, type TLSSocket } from "node:tls";
 import type { Pipe } from "../../../../host/core/src/link.ts";
 
 export interface Identity { cert: string; key: string; hash: string }
@@ -25,8 +25,8 @@ export class Phone {
   }
 
   /** TLS, then the upgrade to `path`; resolves with the HTTP status (101 when it is a WebSocket). */
-  static async open(port: number, id: Identity, path: string, extra = ""): Promise<Phone> {
-    const sock = connect({ host: "127.0.0.1", port, cert: id.cert, key: id.key, rejectUnauthorized: false, maxVersion: "TLSv1.2" });
+  static async open(port: number, id: Identity, path: string, extra = "", tls: ConnectionOptions = {}): Promise<Phone> {
+    const sock = connect({ host: "127.0.0.1", port, cert: id.cert, key: id.key, rejectUnauthorized: false, ...tls });
     await new Promise<void>((ok, fail) => { sock.once("secureConnect", ok); sock.once("error", fail); });
     const p = new Phone(sock);
     const key = randomBytes(16).toString("base64");
@@ -123,10 +123,9 @@ export class Phone {
   close(): void { this.sock.destroy(); }
 }
 
-/** A P-256 identity in PEM for Node's TLS, from the DER certificate and raw 32-byte key netcert.c writes. */
-export function identity(der: Buffer, raw: Buffer): Identity {
+/** A P-256 identity in PEM for Node's TLS, from the DER files netcert.c writes. */
+export function identity(der: Buffer, sec1: Buffer): Identity {
   const x = new X509Certificate(der);
-  const pub = x.publicKey.export({ format: "jwk" }) as { kty: string; crv: string; x: string; y: string };
-  const key = createPrivateKey({ key: { ...pub, d: raw.toString("base64url") }, format: "jwk" }).export({ format: "pem", type: "pkcs8" }).toString();
+  const key = createPrivateKey({ key: sec1, format: "der", type: "sec1" }).export({ format: "pem", type: "pkcs8" }).toString();
   return { cert: x.toString(), key, hash: sha256(der).toString("hex") };
 }

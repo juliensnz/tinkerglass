@@ -695,7 +695,8 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
   card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
   opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
-- Other SDK library for `use`: `nanopb` (protobuf runtime). `use` is for programs
+- Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `libwebsockets` (HTTP and WebSocket
+  server on BoringSSL; adds about 2 MB). `use` is for programs
   (`build.bins`); a preload cannot have it.
 - A byte stream to a host client: `device/sdk/tg_stream.h`. The mod listens with
   `tg_stream_listen("<id>")` (on `run/<id>/stream.sock`) and takes each stream with
