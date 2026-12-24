@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
 import { firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
@@ -13,6 +13,7 @@ import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, ty
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { ensureBearssl, type Bearssl } from "./bearssl.ts";
+import { INSTALLED, packageVersion, requireCheckout } from "./registry.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -88,14 +89,34 @@ export function run(cmd: string, args: string[]): void {
   }
 }
 
-function expand(base: string, globs: string[]): string[] {
+/** The files that match `globs` in `base`, and in `made` (files laid out like `base`, but kept apart from it). */
+function expand(base: string, globs: string[], made?: string): string[] {
   const out: string[] = [];
   for (const g of globs) {
-    const hits = globSync(g, { cwd: base }).map((p) => join(base, p)).sort();
+    const hits = [base, ...(made ? [made] : [])].flatMap((dir) => globSync(g, { cwd: dir }).map((p) => join(dir, p)).sort());
     if (!hits.length) throw new Error(`no files match ${g} in ${relative(process.cwd(), base)}`);
     out.push(...hits);
   }
   return out;
+}
+
+/** Lay out `from`, the files another CI job made for the mod's assets/, as `to`/assets/. They are data from
+ *  outside the checkout: plain files only, and none replaces a committed one. */
+export function stageGeneratedAssets(modDir: string, from: string, to: string): string[] {
+  const entries = readdirSync(from, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1);
+  if (!entries.length) throw new Error(`no generated assets in ${from}`);
+  if (entries.length > device.limits.max_files) throw new Error("generated assets exceed release limits");
+  mkdirSync(join(to, "assets"), { recursive: true });
+  let total = 0;
+  for (const entry of entries) {
+    const { name } = entry;
+    if (!entry.isFile()) throw new Error(`generated asset ${name} is not a plain file`);
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error(`bad generated asset name ${JSON.stringify(name)}`);
+    if (existsSync(join(modDir, "assets", name))) throw new Error(`generated asset ${name} is already in the mod's assets/`);
+    if ((total += statSync(join(from, name)).size) > device.limits.ram_bytes) throw new Error("generated assets exceed release limits");
+    copyFileSync(join(from, name), join(to, "assets", name));
+  }
+  return entries.map(({ name }) => name);
 }
 
 export function readModImages(dir: string, manifest: Manifest): Map<string, Uint8Array> {
@@ -202,6 +223,7 @@ export function selectBuildMods(
  * release or another build. TG_VERSION_SUFFIX: unset → `dev-<commit>` (plain without git),
  * `none` → no suffix (release and site workflows), else that suffix (CI: `pr-<n>-<commit>`). */
 export function buildVersion(root: string): string {
+  if (INSTALLED) return packageVersion();   // the package is its bundle's version
   const base = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
   const env = process.env.TG_VERSION_SUFFIX?.trim();
   if (env === "none") return base;
@@ -210,6 +232,23 @@ export function buildVersion(root: string): string {
   if (!suffix) return base;
   if (!/^[a-z0-9][a-z0-9.-]{0,39}$/.test(suffix)) throw new Error(`TG_VERSION_SUFFIX ${JSON.stringify(suffix)}: only a-z, 0-9, "." and "-", at most 40`);
   return `${base}-${suffix}`;
+}
+
+/** The loader finds a mod by dlsym: a library built with -fvisibility=hidden whose entry point or TG_MOD
+ *  symbols are not exported loads, logs "not a tinkerglass module" on the goggles and never runs. */
+export function checkPreloadExports(path: string, dynSyms: string): void {
+  const exported = new Map<string, string>();
+  for (const row of dynSyms.split("\n")) {
+    const [, , , type, bind, visibility, section, name] = row.trim().split(/\s+/);
+    // a version script shows a symbol as name@@VERSION, which a plain dlsym finds; name@VERSION it does not
+    if (name && /^\d+$/.test(section) && bind !== "LOCAL" && visibility !== "HIDDEN") exported.set(name.replace(/@@[^@]*$/, ""), type);
+  }
+  const init = `define it with __attribute__((visibility("default")))`, mod = `declare the mod with TG_MOD("<id>")`;
+  const wanted: [string, string, string][] = [["tg_mod_init", "FUNC", init], ["tg_mod_id", "OBJECT", mod],
+    ["tg_mod_sdk_major", "OBJECT", mod], ["tg_mod_sdk_minor", "OBJECT", mod], ["tg_mod_sdk_patch", "OBJECT", mod]];
+  for (const [name, type, fix] of wanted) {
+    if (exported.get(name) !== type) throw new Error(`${path} does not export ${name}: ${fix}`);
+  }
 }
 
 /** tgd's sources: the flat layout's build (TG_FLAT in the contract header) has no installer of its
@@ -239,6 +278,8 @@ type BuildOpts = {
   experimental?: boolean;
   noCache?: boolean;
   externalMod?: string;
+  /** files made for externalMod's assets/ outside its checkout */
+  generatedAssets?: string;
   coreOnly?: boolean;
   includeLocalReleases?: boolean;
   log?: (s: string) => void;
@@ -249,6 +290,7 @@ type BuildOpts = {
  *  whole. The tree's generated headers are those of the Goggles 3; a build for other goggles leaves
  *  them alone (`contractHeaders`). */
 export async function build(root: string, opts: BuildOpts = {}): Promise<BuildResult> {
+  requireCheckout("building the mods (without --bundle=<zip>)");
   const before = process.env.TG_PLATFORM;
   const target = (id: string | undefined) => { if (id === undefined) delete process.env.TG_PLATFORM; else process.env.TG_PLATFORM = id; };
   if (opts.platform) target(opts.platform);
@@ -310,7 +352,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   // Generated contract headers and platform protobuf code must be current.
   const contract = contractHeaders(root, out, mods, log);
   const proto = protoStatus(root);
-  if (!proto.current) throw new Error(`${proto.problem}: run ./tg dev proto`);
+  if (!proto.current) throw new Error(`${proto.problem}: run tg dev proto`);
   for (const mod of mods) checkModProtos(mod.dir, mod.manifest.build?.protos);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
@@ -320,6 +362,17 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   const objs = join(work, "tmp");
   mkdirSync(stage, { recursive: true });
   mkdirSync(objs, { recursive: true });
+
+  // before any compiler starts: a missing or refused asset ends the build
+  const made = join(work, "generated");
+  const modAssets = new Map<string, string[]>();
+  for (const { dir, manifest: m } of mods) {
+    const generated = opts.generatedAssets && !isCore(m.id) ? stageGeneratedAssets(dir, resolve(opts.generatedAssets), made) : [];
+    const assets = m.assets ? expand(dir, m.assets, generated.length ? made : undefined) : [];
+    for (const name of generated)
+      if (!assets.includes(join(made, "assets", name))) throw new Error(`generated asset ${name} matches no entry of assets in ${m.id}'s mod.json`);
+    modAssets.set(m.id, assets);
+  }
 
   const sdk = join(root, "device/sdk");
   const common = join(root, "device/runtime/common");
@@ -336,23 +389,26 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   const jobs: Promise<string>[] = [];
   const lines: (string | Promise<string>)[] = [];
   const say = (s: string) => lines.push(s);
-  const compile = (kind: "exe" | "lib", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
+  const compile = (kind: "exe" | "lib" | "preload", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
+    const shared = kind !== "exe";
     const dst = join(stage, relOut);
     mkdirSync(dirname(dst), { recursive: true });
-    const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(kind === "lib" ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
-    const extra = kind === "lib" ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
+    const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(shared ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
+    const extra = shared ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
     files.set(relOut, { local: dst, mode: kind === "exe" ? "0755" : "0644", label: kind === "exe" ? "exec" : "lib" });
     const archives = srcs.filter((s) => s.endsWith(".a"));   // an SDK library built already (bearssl)
     jobs.push((async () => {
       const objects = [...await allSettledOrThrow(srcs.filter((s) => !s.endsWith(".a")).map((s) => cache.object(s, flags))), ...archives];
       await cache.run(async () => {
         await exec(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-Qunused-arguments", "-o", dst, "-x", "none", ...objects, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
-        await exec(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);
+        await exec(tc.strip, [shared ? "--strip-unneeded" : "--strip-all", dst]);
       });
       const dyn = execFileSync(tc.readelf, ["-d", dst]).toString();
       for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
         if (!ALLOWED_NEEDED.has(m[1])) throw new Error(`${relOut} needs ${m[1]}, which is not allowed`);
       if (/TEXTREL/.test(dyn)) throw new Error(`${relOut} has text relocations`);
+      if (kind === "preload")
+        checkPreloadExports(relOut, execFileSync(tc.readelf, ["--dyn-syms", "--wide", dst], { encoding: "utf8" }));
       return `  ${relOut} (${statSync(dst).size} bytes)`;
     })());
     jobs[jobs.length - 1].catch(() => {});   // reported after allSettled below
@@ -420,7 +476,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
     const rootRel = modRoot(m.id);
     if (m.build?.preload) {
       const [sources, unit] = withLibs(m.build.preload, expand(dir, m.build.preload.src), dir);
-      compile("lib", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
+      compile("preload", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
     }
 
     for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
@@ -429,7 +485,7 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
       run(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
-        "-std=gnu11", "-Wall", "-Wextra", "-Werror", ...(img.cflags ?? []), "-c", "-o", obj, join(dir, img.src)]);
+        "-std=gnu11", "-Wall", "-Wextra", "-Werror", ...contract.mod(dir), ...(img.cflags ?? []), "-c", "-o", obj, join(dir, img.src)]);
       run(tc.lld, ["-T", join(dir, img.ld), ...(img.ldflags ?? []), "-o", elf, obj]);       // undefined symbols are errors
       run(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
       const size = statSync(join(stage, rel)).size;
@@ -437,7 +493,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
       files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
       say(`  ${rel} (${size} bytes)`);
     }
-    for (const a of m.assets ? expand(dir, m.assets) : []) {
+    for (const a of modAssets.get(m.id)!) {
+      if (a.startsWith(made + sep)) say(`  generated assets/${basename(a)} sha256:${await sha256Hex(new Uint8Array(readFileSync(a)))}`);
       const rel = `${rootRel}/assets/${basename(a)}`;
       if (files.has(rel)) throw new Error(`duplicate asset ${rel}`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
@@ -528,8 +585,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
 }
 
 /** Build the standalone archives of an external checkout, one for each goggles model it supports (or for `only`),
- *  with its optional prebuilt panel. */
-export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string): Promise<{ zips: string[]; warnings: string[] }> {
+ *  with its optional prebuilt panel and the files made for its assets/ outside the checkout. */
+export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void, only?: string, generatedAssets?: string): Promise<{ zips: string[]; warnings: string[] }> {
   const modDir = resolve(dir);
   const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir);
   if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
@@ -560,7 +617,7 @@ export async function packMod(root: string, dir: string, panelDir?: string, log?
   const archives: { path: string; archive: Uint8Array }[] = [];
   const warnings = new Set<string>();
   for (const target of targets) {
-    const r = await build(root, { externalMod: modDir, platform: target.platform, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
+    const r = await build(root, { externalMod: modDir, generatedAssets, platform: target.platform, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
     for (const warning of r.warnings) warnings.add(warning);
     const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
     const built = bundle.meta.mods.find((m) => m.manifest.id === manifest.id);

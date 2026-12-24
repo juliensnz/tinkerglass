@@ -18,6 +18,7 @@ import type { LinkGoggles } from "./goggles.ts";
 import { BootMode as LinkBootMode, Code, LinkError, UsbAction, type OnProgress, type UsbState } from "./link.ts";
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
+import { assertNoOtherMods } from "./other-mods.ts";
 import { sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -120,7 +121,7 @@ export class Conn {
       const st = await this.status();
       if (!st) throw new Error("the stop could not be confirmed: the goggles report no installed version");
       if (!st.session.running) return;
-      if (Date.now() >= end) throw new Error("the session did not stop (see ./tg logs, or the Logs tab)");
+      if (Date.now() >= end) throw new Error("the session did not stop (see tg logs, or the Logs tab)");
       await sleep(STOP_POLL_MS);
     }
   }
@@ -263,6 +264,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
     throw new Error("install exceeds RAM size limit");
   for (const w of plan.warnings) log(`warning: ${w}`);
   await opts.preflight?.();
+  await assertNoOtherMods(c.g.device());
   const before = await c.status();
 
   opts.step?.("prepare");

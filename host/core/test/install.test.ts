@@ -13,11 +13,13 @@ import { connectAdb } from "../src/adblink.ts";
 import { LinkGoggles } from "../src/goggles.ts";
 import { Code, Role, Topic, type LinkEvent } from "../src/link.ts";
 import { install, reloadSession, setBootMode, startSession, uninstall, type InstallOpts, type Step } from "../src/install.ts";
+import { OtherModInstalledError } from "../src/other-mods.ts";
 import { isRunning, sessionView, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { makePlan } from "../src/plan.ts";
 import { StaysEnforcing, connected } from "../src/selinux.ts";
 import { FakeGoggles } from "./fake.ts";
+import { changeConfig, ConfigRefused, installedSchema } from "../../cli/src/config-cmd.ts";
 import { killAll, tmpDir } from "../../leftovers.ts";
 import { planLocalMods, planMarketplace } from "../src/mod/plan.ts";
 import { readInstalledLocalMod, readInstalledModsFrom } from "../src/mod/installed.ts";
@@ -730,6 +732,20 @@ test("the log subscription: new lines as they are written, from the subscription
   assert.ok(got.every((t) => t.endsWith("\n")), "whole lines");
 });
 
+test("tg config reads the schema the goggles hold and refuses a value the goggles would replace by the default", async () => {
+  const f = await goggles();
+  const res = await install(f.g, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, f.opts());
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual(await installedSchema(f.g, "background"), { enabled: { type: "bool", live: false, secret: false } });
+  const conf = join(f.root, "data/tinkerglass/config/background.conf");
+  const before = existsSync(conf) ? readFileSync(conf, "utf8") : null;
+  await assert.rejects(changeConfig(f.g, "background", { enabled: "maybe" }), ConfigRefused);
+  assert.equal(existsSync(conf) ? readFileSync(conf, "utf8") : null, before, "nothing written");
+  const r = await changeConfig(f.g, "background", { enabled: "off" });
+  assert.equal(r.config.enabled, "0");
+  assert.match(readFileSync(conf, "utf8"), /^enabled=0$/m);
+});
+
 test("a downgrade: this version installs over a newer one whose state files have more fields, and keeps them readable", async () => {
   const f = await goggles();
   // the "newer" install: a version from a later release, its files carrying fields this one does not know
@@ -748,6 +764,20 @@ test("a downgrade: this version installs over a newer one whose state files have
   assert.deepEqual([receipt.length, receipt[0], receipt[2]], [4, "vendor", res.plan.dir]);
   const session = readFileSync(join(f.root, "data/tinkerglass/run/session"), "utf8").trim();
   assert.match(session, /^mode=\w+ tgd=\d+ ui=\d+ started=\d+ healthy=1 dir=\S+ version=test$/);
+});
+
+test("install refuses when another mod or leftover shim is present", async () => {
+  const f = await goggles();
+  mkdirSync(join(f.root, "vendor/natartos"), { recursive: true });
+  writeFileSync(join(f.root, "vendor/default.prop"), "ro.boot.json=/vendor/lib64/thirdparty-gui.json\n");
+  await assert.rejects(
+    async () => install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts()),
+    (e: unknown) =>
+      e instanceof OtherModInstalledError &&
+      e.findings.some((x) => x.mod === "natartos" && x.path === "/vendor/natartos") &&
+      e.findings.some((x) => x.mod === "wtfosG3 / ThirdParty" && x.path === "/vendor/default.prop"),
+  );
+  assert.ok(!existsSync(join(f.root, "vendor/tinkerglass")), "nothing installed on /vendor");
 });
 
 linuxC.describe("install", { concurrency: 8 }, () => {
