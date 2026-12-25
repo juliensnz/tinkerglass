@@ -102,6 +102,8 @@ Newest first.
   against its `platforms` and `sdk` without a host.
 - An install built with an older SDK of the same major still commits and rolls back; a newer SDK
   or another major is refused. A bundle's index names the bundle's SDK, not the host's.
+- `tg_ui_frame_get` and `tg_ui_frame_show` in [tg_ui.h](device/lib/ui/tg_ui.h): a full-screen app fills
+  the display's NV12 frame itself, for moving pictures. `tg_ui_present` converts the canvas with NEON.
 
 ### core.settings 1.9.0
 
