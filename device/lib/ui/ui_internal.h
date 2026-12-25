@@ -91,7 +91,8 @@ struct tg_ui {
     void *desc[UI_FRAMES];
     uint8_t *va[UI_FRAMES];
     int busy[UI_FRAMES];
-    uint8_t *nv12;                   /* staging (cached) before the copy to the frame */
+    int got;                         /* tg_ui_frame_get's frame + 1 */
+    const uint8_t *video;            /* the frame shown last by tg_ui_frame_show, for screenshots; NULL: the canvas */
     pthread_mutex_t mu;
     uint32_t pushed;
     int dump_n;                      /* host builds */

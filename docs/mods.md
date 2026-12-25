@@ -619,6 +619,9 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `tg_ui_open_canvas()` gives only the fonts and the canvas, no screen and no buttons: for a
   picture the program publishes itself, such as the overlay card (`tg_popup.h` frames in
   `$TG_RUN_ROOT/display/overlay`, shown while it holds `display/overlay.lock`).
+  A full-screen app with a picture that moves (a game, a view) fills the display's own frame instead of
+  the canvas: `tg_ui_frame_get()` gives a free one (NV12, 1920x1080), `tg_ui_frame_show()` shows it. The
+  canvas is then only the app's place to draw text, which it lays over its picture itself.
   A theme can change shapes too: `tg_ui_set_style()` takes a `tg_style` (corner radii, bevelled
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
   card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have

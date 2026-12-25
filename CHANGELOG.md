@@ -20,6 +20,8 @@ Newest first.
   this off with `tg_ui_motion(ui, 0)`.
 - `tg_ui_pointer` and `tg_ui_hit` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer as
   `TG_UI_POINT` and `TG_UI_CLICK` with the `tg_ui_pane` target under it.
+- `tg_ui_frame_get` and `tg_ui_frame_show` in [tg_ui.h](device/lib/ui/tg_ui.h): a full-screen app fills
+  the display's NV12 frame itself, for moving pictures. `tg_ui_present` converts the canvas with NEON.
 
 ### core.settings 1.9.0
 
