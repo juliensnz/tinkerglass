@@ -1010,8 +1010,8 @@ static int dump(tg_ui *ui, const uint8_t *video) {
             uint8_t rgb[3] = { (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c };
             fwrite(rgb, 1, 3, f);
         }
-    fclose(f);
-    return 0;
+    const int bad = ferror(f);
+    return fclose(f) || bad ? -1 : 0;
 }
 
 int tg_ui_present(tg_ui *ui) {

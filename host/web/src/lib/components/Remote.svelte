@@ -136,7 +136,7 @@
       </div>
     </div>
   </div>
-  <p class="small muted">The goggles' menu layer as the UI draws it (the video plane is not captured). Click into the picture to use the keyboard: arrows, Enter = press, Backspace = back. Agents use the same calls: <code>tg dev key DOWN OK --snap=ui.png</code>.</p>
+  <p class="small muted">What the goggles' UI or the app in front draws, an app's own moving picture included (the FPV video is not captured). Click into the picture to use the keyboard: arrows, Enter = press, Backspace = back. Agents use the same calls: <code>tg dev key DOWN OK --snap=ui.png</code>.</p>
 </div>
 
 <style>

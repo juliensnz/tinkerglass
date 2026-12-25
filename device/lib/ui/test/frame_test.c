@@ -64,9 +64,11 @@ int main(void) {
     const unsigned failed = snap(ui);
     const int canvas_fail = tg_ui_present(ui);
     const unsigned canvas_failed = snap(ui);
+    setenv("TG_UI_DUMP", "/dev/full", 1);           /* opens, but takes no data */
+    const int full = tg_ui_present(ui);
     setenv("TG_UI_DUMP", dump, 1);
-    printf("red=%d filling=%d show=%d failed=%d present=%d failed=%d\n", red >> 16 > 250 && (red & 0xffff) < 0x0600,
-           filling == red, fail, failed == red, canvas_fail, canvas_failed == red);
+    printf("red=%d filling=%d show=%d failed=%d present=%d failed=%d full=%d\n", red >> 16 > 250 && (red & 0xffff) < 0x0600,
+           filling == red, fail, failed == red, canvas_fail, canvas_failed == red, full);
     tg_ui_close(ui);
 
     /* a popup has no frames, also once its card is hidden */
