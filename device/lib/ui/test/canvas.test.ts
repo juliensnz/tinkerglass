@@ -50,12 +50,12 @@ test("a frame filled by the app is shown instead of the canvas, until the canvas
     encoding: "utf8",
   });
   assert.equal(p.status, 0, p.stdout + p.stderr);
-  assert.equal(p.stdout, "canvas=-1 early=-1 same=1 shown=0 twice=-1 present=0\n");
-  const frames = readdirSync(root).filter((f) => f.endsWith(".ppm")).length;
+  assert.equal(p.stdout, "canvas=-1 early=-1 same=1 shown=0 twice=-1 present=0\n" +
+    "red=1 filling=1 show=-1 failed=1 present=-1 failed=1\ncard=-1 hidden=-1\n");
   const middle = (i: number) => [...readFileSync(join(root, `f-${i}.ppm`)).subarray(-3 * 1920 * 540, -3 * 1920 * 540 + 3)];
-  const [r, g, b] = middle(frames - 2);
+  const [r, g, b] = middle(1);
   assert.ok(r > 250 && g < 5 && b < 5, `red, not ${r},${g},${b}`);
-  assert.deepEqual(middle(frames - 1), [0, 0, 255]);
+  assert.deepEqual(middle(2), [0, 0, 255]);
 });
 
 test("no fonts: NULL", () => {
