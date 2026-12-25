@@ -692,8 +692,9 @@ int tg_ui_present(tg_ui *ui) {
     const int slot = frame_free(ui);
     if (slot < 0) return -1;
     to_nv12(ui->px, ui->va[slot]);
+    if (frame_push(ui, slot) < 0) return -1;    /* screenshots keep the frame still on screen */
     ui->video = NULL;
-    return frame_push(ui, slot);
+    return 0;
 }
 
 int tg_ui_frame_get(tg_ui *ui, tg_ui_frame *f) {
@@ -710,8 +711,9 @@ int tg_ui_frame_show(tg_ui *ui) {
     const int slot = ui->got - 1;
     ui->got = 0;
     ui_state_flush(ui);
+    if (frame_push(ui, slot) < 0) return -1;
     ui->video = ui->va[slot];
-    return frame_push(ui, slot);
+    return 0;
 }
 
 /* ---- device: GUI-hide lease (core.display) ----------------------------- */
@@ -969,8 +971,12 @@ static int key_next(tg_ui *ui, int timeout_ms) {
 #else
 /* ---- host builds: frames to files, keys from $TG_UI_KEYS ------------------ */
 
-static int screen_open(tg_ui *ui) { (void)ui; return 0; }
-static void screen_close(tg_ui *ui) { free(ui->va[0]); ui->va[0] = NULL; }
+/* two frames, so that filling one leaves the shown one alone, as on the goggles */
+static int screen_open(tg_ui *ui) {
+    for (int i = 0; i < 2; i++) if (!(ui->va[i] = malloc(FRAME_BYTES))) return -1;
+    return 0;
+}
+static void screen_close(tg_ui *ui) { for (int i = 0; i < 2; i++) { free(ui->va[i]); ui->va[i] = NULL; } }
 static int lease_take(tg_ui *ui) { ui->lease_fd = -1; return 0; }
 static void lease_give(tg_ui *ui) { (void)ui; }
 static int keys_open(tg_ui *ui) { (void)ui; return 0; }
@@ -988,7 +994,8 @@ static int token_key(tg_ui *ui, const char *tok) {
     return TG_UI_NONE;
 }
 
-static int dump(tg_ui *ui) {
+/* video: the app's frame, or NULL for the canvas */
+static int dump(tg_ui *ui, const uint8_t *video) {
     const char *pat = getenv("TG_UI_DUMP");      /* e.g. /tmp/x/frame-%03d.ppm */
     ui->pushed++;
     if (!pat) return 0;
@@ -999,7 +1006,7 @@ static int dump(tg_ui *ui) {
     fprintf(f, "P6\n%d %d\n255\n", TG_UI_W, TG_UI_H);
     for (int y = 0; y < TG_UI_H; y++)
         for (int x = 0; x < TG_UI_W; x++) {
-            const uint32_t c = ui->video ? nv12_pixel(ui->video, ui->video + LUMA, STRIDE, x, y) : ui->px[(size_t)y * TG_UI_W + x];
+            const uint32_t c = video ? nv12_pixel(video, video + LUMA, STRIDE, x, y) : ui->px[(size_t)y * TG_UI_W + x];
             uint8_t rgb[3] = { (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c };
             fwrite(rgb, 1, 3, f);
         }
@@ -1011,23 +1018,27 @@ int tg_ui_present(tg_ui *ui) {
     if (ui->canvas) return -1;
     ui_state_flush(ui);
     if (ui->popup) popup_present(ui);
+    if (dump(ui, NULL) < 0) return -1;
     ui->video = NULL;
-    return dump(ui);
+    return 0;
 }
 
 int tg_ui_frame_get(tg_ui *ui, tg_ui_frame *f) {
-    if (ui->canvas || ui->popup || (!ui->va[0] && !(ui->va[0] = malloc(FRAME_BYTES)))) return -1;
-    ui->got = 1;
-    *f = (tg_ui_frame){ ui->va[0], ui->va[0] + LUMA, STRIDE };
+    if (ui->canvas || ui->popup || !ui->va[0]) return -1;
+    if (!ui->got) ui->got = (ui->video == ui->va[0]) + 1;
+    uint8_t *va = ui->va[ui->got - 1];
+    *f = (tg_ui_frame){ va, va + LUMA, STRIDE };
     return 0;
 }
 
 int tg_ui_frame_show(tg_ui *ui) {
     if (!ui->got) return -1;
+    const uint8_t *va = ui->va[ui->got - 1];
     ui->got = 0;
     ui_state_flush(ui);
-    ui->video = ui->va[0];
-    return dump(ui);
+    if (dump(ui, va) < 0) return -1;
+    ui->video = va;
+    return 0;
 }
 
 /* TIMEOUT in $TG_UI_KEYS is a wait that ran out: TG_UI_NONE when the app waits with a timeout,

@@ -55,7 +55,7 @@ import { DUML_PORTS } from "../../core/src/duml.ts";
 type DevRun<O = object> = Run<O & DeviceOpts>;
 
 /** A picture for snap / --snap: what the panel shows (the display's own output, video and UI), or
- *  with --ui the UI canvas alone (needs a session; --alpha keeps its transparency). */
+ *  with --ui what the UI or the app in front draws, alone (needs a session; --alpha keeps its transparency). */
 function snapShot(dev: Device, o: SnapOpts, scale: number): Promise<Shot> {
   const s = o.scale ?? scale;
   return o.ui ? screenshot(dev, { scale: s, opaque: !o.alpha }) : panelShot(dev, { scale: s });
@@ -64,7 +64,7 @@ interface SnapOpts { scale?: number; ui?: boolean; alpha?: boolean }
 /** Options of a command that takes a picture. */
 const snapOptions = (c: Command): Command => c
   .addOption(new Option("--scale <n>", "picture size divisor").argParser(oneOf(device.limits.screencap_scales)))
-  .option("--ui", "the UI canvas alone (needs a session) instead of what the panel shows")
+  .option("--ui", "only what the UI or the app in front draws (needs a session) instead of what the panel shows")
   .option("--alpha", "with --ui: keep the canvas's transparency");
 /** Progress lines, each with the seconds since the command started (where the time goes). */
 const T0 = Date.now();
