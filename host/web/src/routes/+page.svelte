@@ -99,7 +99,7 @@
           <span class="tile" aria-hidden="true">{c.name}</span>
         {/if}
         <span class="body">
-          <span class="name">{c.name}{#if c.beta} <span class="pill warn">Beta</span>{/if}</span>
+          <span class="name">{c.name}{#if c.beta}{" "}<span class="pill warn">Beta</span>{/if}</span>
           <span class="muted">{c.summary}</span>
         </span>
       </a>
@@ -132,7 +132,7 @@
     <ol class="steps">
       <li><b>Start from the template.</b> <span class="muted">Copy <code>mods/template</code> to <code>mods/my_mod</code>. Set <code>id</code> to <code>my_mod</code> in <code>mod.json</code> and change <code>TG_MOD("template")</code> to <code>TG_MOD("my_mod")</code> in <code>template.c</code>.</span></li>
       <li><b>Add screenshots.</b> <span class="muted">Save pictures from the goggles in <code>screenshots/</code> and list their relative paths in the <code>images</code> array in <code>mod.json</code>.</span></li>
-      <li><b>Try it on your goggles.</b> <span class="muted"><code>pnpm tg dev build --only=my_mod</code>, then <code>pnpm tg dev push --experimental my_mod</code> (the template starts as alpha). A restart undoes it.</span></li>
+      <li><b>Try it on your goggles.</b> <span class="muted"><code>pnpm tg dev build --only=my_mod</code>, then <code>pnpm tg dev push --experimental --no-boot-start my_mod</code> (the template starts as alpha). A restart undoes it.</span></li>
       <li><b>Share it.</b> <span class="muted">Open a pull request, or tell us about it on Discord.</span></li>
     </ol>
     <a class="more" href="{REPO_URL}/blob/main/docs/mods.md">Writing a mod: docs/mods.md →</a>
