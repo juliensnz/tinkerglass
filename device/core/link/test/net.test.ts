@@ -74,6 +74,8 @@ async function goggles(opts: { up?: boolean } = {}): Promise<Goggles> {
   if (opts.up !== false) await linkUp(g);
   g.link = spawn(LINK, [version], { env: { ...process.env, TG_ROOT: dir, TG_TEST_NET_PORT: String(g.port) }, stdio: "ignore" });
   procs.push(g.link);
+  // it closes an earlier session's pairing window as it starts, before it makes its certificate
+  await until(() => existsSync(join(data, "link/cert")), 5000, "core.link's start");
   return g;
 }
 
@@ -157,7 +159,7 @@ describe("core.link on the network", { timeout: 120000 }, () => {
     const r2 = await p2.pair(id, "Other phone", (digits) => {
       seen.push(digits);
       void until(() => asked(g).startsWith(`${digits}\t`), 5000, "the question").then(async () => {
-        answer(g, "000000", true);
+        answer(g, digits === "000000" ? "000001" : "000000", true);
         await sleep(500);
         unlinkSync(join(g.run, "link/pair"));   // the wearer leaves the page: the window closes
       });
