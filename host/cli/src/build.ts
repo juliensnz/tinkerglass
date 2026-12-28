@@ -446,7 +446,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
   const runtimeFiles = [...files.keys()];
   const usesLws = mods.some(({ manifest: m }) => [m.build?.preload, ...Object.values(m.build?.bins ?? {})].some((u) => u?.use?.includes("libwebsockets")));
   const lws: SdkLib | null = usesLws
-    ? await ensureSdkLib("libwebsockets", join(out, "cache"), { cc: tc.cc, ar: tc.ar, args: [tc.target] }, say) : null;
+    ? await ensureSdkLib("libwebsockets", opts.noCache ? join(objs, "sdklib") : join(out, "cache"),
+      { cc: tc.cc, ar: tc.ar, args: [tc.target] }, say, join(out, "cache")) : null;
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];

@@ -4,7 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -30,11 +30,12 @@ const run = promisify(execFile);
 // and renames what it finished into place
 const own = `${process.pid}.tmp`;
 
-async function sourceTree(r: Recipe, cache: string, log: (s: string) => void): Promise<string> {
+async function sourceTree(r: Recipe, cache: string, downloads: string, log: (s: string) => void): Promise<string> {
   const tree = join(cache, `${r.dir}-${r.sha256.slice(0, 8)}`);
   if (existsSync(tree)) return tree;
   mkdirSync(cache, { recursive: true });
-  const tarball = join(cache, `${r.name}-${basename(r.url)}`);
+  mkdirSync(downloads, { recursive: true });
+  const tarball = join(downloads, `${r.name}-${basename(r.url)}`);
   if (!existsSync(tarball) || sha256(readFileSync(tarball)) !== r.sha256) {
     log(`  downloading ${r.url}`);
     let bytes: Uint8Array;
@@ -53,7 +54,8 @@ async function sourceTree(r: Recipe, cache: string, log: (s: string) => void): P
   const tmp = join(cache, `extract-${r.name}.${own}`);
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(tmp, { recursive: true });
-  execFileSync("tar", ["-xzf", basename(tarball), "-C", basename(tmp), ...r.extract.map((p) => `${r.dir}/${p}`)], { cwd: cache });
+  // relative names: GNU tar takes a drive letter for a host
+  execFileSync("tar", ["-xzf", relative(cache, tarball), "-C", basename(tmp), ...r.extract.map((p) => `${r.dir}/${p}`)], { cwd: cache });
   try {
     renameSync(join(tmp, r.dir), tree);
   } catch (e) {
@@ -63,12 +65,23 @@ async function sourceTree(r: Recipe, cache: string, log: (s: string) => void): P
   return tree;
 }
 
-/** Builds the library `name` and what it needs, or takes them from the cache. */
-export async function ensureSdkLib(name: string, cache: string, tc: Toolchain, log: (s: string) => void): Promise<SdkLib> {
+const pending = new Map<string, Promise<SdkLib>>();
+
+/** Builds the library `name` and what it needs, or takes them from the cache. `downloads` keeps the release
+ *  archives, whose checksum is looked at each time: a build without a cache can share those. */
+export function ensureSdkLib(name: string, cache: string, tc: Toolchain, log: (s: string) => void, downloads = cache): Promise<SdkLib> {
+  // builds in one process share the work, and so never the temporary names above
+  const key = JSON.stringify([name, cache, tc]);
+  let p = pending.get(key);
+  if (!p) pending.set(key, p = make(name, cache, tc, log, downloads).finally(() => pending.delete(key)));
+  return p;
+}
+
+async function make(name: string, cache: string, tc: Toolchain, log: (s: string) => void, downloads: string): Promise<SdkLib> {
   const r = JSON.parse(readFileSync(join(LIB, name, `${name}.json`), "utf8")) as Recipe;
   const needs: SdkLib[] = [];
-  for (const n of r.needs ?? []) needs.push(await ensureSdkLib(n, cache, tc, log));
-  const tree = await sourceTree(r, cache, log);
+  for (const n of r.needs ?? []) needs.push(await ensureSdkLib(n, cache, tc, log, downloads));
+  const tree = await sourceTree(r, cache, downloads, log);
   // headers its configure step would have written
   const config = existsSync(join(LIB, name, "include")) ? [join(LIB, name, "include")] : [];
   const include = [...config, ...r.include.map((d) => join(tree, d))];
