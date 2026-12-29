@@ -1,7 +1,7 @@
 // The paired phones and the pairing window (pairing.c) without a network: which yes still counts.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { linuxC } from "../../../../host/testing.ts";
@@ -47,6 +47,14 @@ test("a phone is stored only together with the result the page reads", () => {
   rmSync(done, { recursive: true });
   rmSync(dirname(phones), { recursive: true });
   assert.deepEqual(steps(r, "open ask yes commit done phones").slice(-3), ["commit -1", "done 0", "phones 0"]);
+});
+
+test("a result whose phone was never stored, as after a crash in between, is no pairing", () => {
+  const r = root(), hash = `01${"00".repeat(31)}`;
+  writeFileSync(join(r, "data/tinkerglass/run/link/pair_done"), `123456\t${hash}\n`);
+  assert.deepEqual(steps(r, "done phones"), ["done 0", "phones 0"]);
+  writeFileSync(join(r, "data/tinkerglass/data/link/phones"), `${hash} Phone\n`);
+  assert.deepEqual(steps(r, "done phones"), ["done 1", "phones 1"]);
 });
 
 test("Forget reports a removal that may not survive a power loss as failed", () => {

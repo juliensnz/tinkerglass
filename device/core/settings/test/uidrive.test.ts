@@ -295,7 +295,7 @@ test("pairing: the digits come first, a phone that gave up takes its question aw
     await d.press(["OK"]);
     assert.equal(readFileSync(rig.run("link/pair_answer"), "utf8"), "yes 234567\n");
     // core.link stores a phone that was paired before: as many as there were, and not the last one
-    writeFileSync(rig.run("link/pair_done"), `234567\t${name}\n`);
+    writeFileSync(rig.run("link/pair_done"), `234567\t${"ab".repeat(32)}\n`);
     unlinkSync(rig.run("link/pair"));
     unlinkSync(ask);
     await d.wait("view=pane");

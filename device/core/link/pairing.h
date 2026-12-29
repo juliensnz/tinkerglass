@@ -43,7 +43,7 @@ int pair_answer(const char digits[PAIR_DIGITS + 1], int yes);
 /* 1 yes, 0 no, -1 not answered (yet) for these digits */
 int pair_answered(const char digits[PAIR_DIGITS + 1]);
 void pair_ask_clear(void);
-/* core.settings: whether the phone that showed these digits was stored since the window opened */
+/* core.settings: whether the phone that showed these digits was stored since the window opened, and still is */
 int pair_done(const char digits[PAIR_DIGITS + 1]);
 
 /* valid UTF-8, no control characters, 1 to TG_LIMIT_LINK_PHONE_NAME_MAX bytes: it is drawn and stored */

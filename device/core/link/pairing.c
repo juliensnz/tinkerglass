@@ -14,6 +14,7 @@
 #include "tgc.h"
 
 #define LINE (2 * PAIR_HASH + 1 + PAIR_NAME + 1)
+#define DONE (PAIR_DIGITS + 1 + 2 * PAIR_HASH + 2)   /* link_pair_done */
 
 static char *data_file(char *p, size_t n, const char *f) { return tgc_join(p, n, TG_PATH_DATA, f); }
 static char *run_file(char *p, size_t n, const char *f) { return tgc_join(p, n, TG_PATH_RUN, f); }
@@ -30,6 +31,10 @@ static int get_hex(const char *s, uint8_t *out, size_t n) {
         out[i] = (uint8_t)v;
     }
     return 0;
+}
+
+static void put_hex(const uint8_t *in, size_t n, char *out) {
+    for (size_t i = 0; i < n; i++) snprintf(out + 2 * i, 3, "%02x", in[i]);
 }
 
 int pair_valid_name(const char *str, size_t n) {
@@ -103,12 +108,14 @@ int pair_commit(const uint8_t hash[PAIR_HASH], const char *name, const char digi
     char p[TGC_PATH_MAX], b[LINE * TG_LIMIT_LINK_PHONES_MAX + 1];
     size_t len = 0;
     for (int k = 0; k < n; k++) {
-        for (int j = 0; j < PAIR_HASH; j++) len += (size_t)snprintf(b + len, sizeof b - len, "%02x", all[k].hash[j]);
+        put_hex(all[k].hash, PAIR_HASH, b + len);
+        len += 2 * PAIR_HASH;
         len += (size_t)snprintf(b + len, sizeof b - len, " %s\n", all[k].name);
     }
-    /* the result first, so that no phone is stored that the page calls not paired */
-    char done[TGC_PATH_MAX], result[PAIR_DIGITS + PAIR_NAME + 4];
-    snprintf(result, sizeof result, "%s\t%s\n", digits, name);
+    /* the result first, so that no phone is stored that the page calls not paired; pair_done looks for the phone too */
+    char done[TGC_PATH_MAX], hex[2 * PAIR_HASH + 1], result[DONE];
+    put_hex(hash, PAIR_HASH, hex);
+    snprintf(result, sizeof result, "%s\t%s\n", digits, hex);
     if (tgc_write_str(run_file(done, sizeof done, TG_FILE_LINK_PAIR_DONE), result) < 0) goto out;
     rc = tgc_write_atomic(data_file(p, sizeof p, TG_FILE_LINK_PHONES), b, len, 0600);
     if (rc == 0) close_window();         /* one phone per opening */
@@ -196,7 +203,8 @@ void pair_ask_clear(void) {
 }
 
 int pair_done(const char digits[PAIR_DIGITS + 1]) {
-    char p[TGC_PATH_MAX], b[PAIR_DIGITS + PAIR_NAME + 4];
-    return tgc_read(run_file(p, sizeof p, TG_FILE_LINK_PAIR_DONE), b, sizeof b) > PAIR_DIGITS && b[PAIR_DIGITS] == '\t' &&
-           !memcmp(b, digits, PAIR_DIGITS);
+    char p[TGC_PATH_MAX], b[DONE];
+    uint8_t hash[PAIR_HASH];
+    return tgc_read(run_file(p, sizeof p, TG_FILE_LINK_PAIR_DONE), b, sizeof b) == DONE - 1 && b[PAIR_DIGITS] == '\t' &&
+           !memcmp(b, digits, PAIR_DIGITS) && get_hex(b + PAIR_DIGITS + 1, hash, PAIR_HASH) == 0 && pair_known(hash, NULL) == 1;
 }
