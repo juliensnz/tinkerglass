@@ -290,17 +290,25 @@ test("pairing: the digits come first, a phone that gave up takes its question aw
     await d.wait("nomodal");
     assert.equal(existsSync(rig.run("link/pair_answer")), false, "nobody answered");
 
-    writeFileSync(ask, `234567\t${name}\n`);
-    await d.wait("modal=dialog");
+    // core.link's part after a yes: the result, then the window and the question go
+    const finish = async (digits: string, hash: string) => {
+      writeFileSync(ask, `${digits}\t${name}\n`);
+      await d.wait("modal=dialog");
+      await d.press(["OK"]);
+      assert.equal(readFileSync(rig.run("link/pair_answer"), "utf8"), `yes ${digits}\n`);
+      writeFileSync(rig.run("link/pair_done"), `${digits}\t${hash}\n`);
+      unlinkSync(rig.run("link/pair"));
+      unlinkSync(ask);
+      await d.wait("view=pane");
+    };
+    // a phone that was paired before: as many as there were, and not the last one
+    await finish("234567", "ab".repeat(32));
+    assert.deepEqual([d.state!.note, d.state!.noteFailed], [`Paired with ${name}`, false]);
+
     await d.press(["OK"]);
-    assert.equal(readFileSync(rig.run("link/pair_answer"), "utf8"), "yes 234567\n");
-    // core.link stores a phone that was paired before: as many as there were, and not the last one
-    writeFileSync(rig.run("link/pair_done"), `234567\t${"ab".repeat(32)}\n`);
-    unlinkSync(rig.run("link/pair"));
-    unlinkSync(ask);
-    await d.wait("view=pane");
-    assert.match(d.state!.note, /^Paired with W+/);
-    assert.equal(d.state!.noteFailed, false);
+    await d.wait("view=message");
+    await finish("345678", "ef".repeat(32));  // a result, but the phone was never stored
+    assert.deepEqual([d.state!.note, d.state!.noteFailed], ["Not paired", true]);
   });
 });
 
