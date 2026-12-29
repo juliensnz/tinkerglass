@@ -203,12 +203,12 @@ static void pair_poll(lws_sorted_usec_list_t *t) {
         lws_sul_schedule(g_ctx, 0, &p->timer, pair_poll, ASK_US);
         return;
     }
-    if (yes == 1 && pair_add(p->hash, p->name) < 0) {
-        g_srv.log('E', "cannot pair \"%s\": %s", p->name, errno == ENOSPC ? "too many phones are paired" : strerror(errno));
+    if (yes == 1 && pair_commit(p->hash, p->name, p->digits) < 0) {
+        g_srv.log('E', "cannot pair \"%s\": %s", p->name, errno == ENOSPC ? "too many phones are paired" :
+                  errno == ECANCELED ? "the pairing page was left" : strerror(errno));
         yes = 0;
     }
     pair_ask_clear();
-    if (yes == 1) pair_close();          /* one phone per opening */
     g_srv.log('I', "\"%s\" %s", p->name, yes == 1 ? "paired" : yes == 0 ? "not paired" : "not answered");
     p->yes = yes == 1;
     p->step = P_VERDICT;

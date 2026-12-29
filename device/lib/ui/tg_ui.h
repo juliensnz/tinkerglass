@@ -182,7 +182,7 @@ typedef struct {
 #define TG_UI_DOT_BLUE  0xff3b8cf6u
 
 int tg_ui_move(const tg_ui_item *items, int n, int sel, int dir);
-/* A centred message on the standard background (e.g. "Applying…"). */
+/* A message on the standard background (e.g. "Applying…"). `text` wraps, and '\n' breaks a line. */
 void tg_ui_message(tg_ui *ui, const char *title, const char *text);
 
 typedef struct {
@@ -238,5 +238,9 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level);
 /* A modal over the last screen: 1 for `ok`, 0 for `alt` (or Back), -1 on exit. `text` is at most three lines,
  * wrapped; '\n' breaks a line too, but the height is fixed, so keep it to a paragraph. */
 int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger);
+/* tg_ui_dialog for a question that can lapse: asks `live(ctx)` a few times a second, and closes with -2 once it
+ * returns 0. */
+int tg_ui_dialog_while(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger,
+                       int (*live)(void *ctx), void *ctx);
 
 #endif

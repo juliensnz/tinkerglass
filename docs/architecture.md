@@ -715,8 +715,10 @@ since a page can neither pin a certificate nor read the TLS session's secret.
   `EXPORTER-tinkerglass-pair`, an empty context), of both certificates' SHA-256 (the goggles' first)
   and both values (the goggles' first); its first 4 bytes, big-endian, modulo 10^6. core.link asks
   (`run/link/pair_ask`); the page asks the wearer whether the phone shows the same digits, and
-  answers (`run/link/pair_answer`). A yes pins the phone and closes the window; the phone gets one
-  byte, 1 or 0. Someone in between would have two TLS sessions with two exporter secrets: without
+  answers (`run/link/pair_answer`). A yes pins the phone and closes the window
+  (`run/link/pair_done` tells the page); the phone gets one byte, 1 or 0. Pinning, closing the
+  window and Forget hold one lock, and a yes counts only while its window is open, so none given
+  before a Forget can bring a phone back. Someone in between would have two TLS sessions with two exporter secrets: without
   the commitment it could try keys until both sides show the same digits, with it it has one guess in
   a million. The same digits on both sides are the whole proof, so the wearer has to compare them.
 - **Serving** (`GET /link`). A paired phone's connection is served as a link interface is, through
@@ -725,8 +727,8 @@ since a page can neither pin a certificate nor read the TLS session's secret.
   every request a USB client gets. It ends when either side ends it, the link goes, or the phone was
   forgotten (looked at every second); **Forget all phones** removes them all.
 
-Discovery is the Network mod's: its mDNS responder answers for `<hostname>.local`. The
-iPhone app's own test (`RealLinkTests` in its repository) runs the exchange on Apple's TLS.
+Nothing announces the goggles on the network: the pairing page shows the address, the one of the
+Network mod's link. The iPhone app's own test (`RealLinkTests` in its repository) runs the exchange on Apple's TLS.
 
 ### Changes: requests that run tgd
 

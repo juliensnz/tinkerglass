@@ -1410,23 +1410,28 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) 
 static void draw_pairing(tg_ui *ui, int up, const net_link *l) {
     char psk[TGC_CFG_VALUE] = "", text[400];
     if (!up) {
-        tg_ui_message(ui, "Switch Network on first", "Phones reach the goggles over its Wi-Fi. Its switch is at the top of this page; BACK goes back to it.");
+        tg_ui_message(ui, "Switch Network on first", "Phones reach the goggles over its Wi-Fi.\nIts switch is at the top of this page; BACK goes back to it.");
         return;
     }
     if (l->hotspot && tgc_cfg_get(TG_NETWORK_MOD, "ap_psk", psk, sizeof psk) < 0) snprintf(psk, sizeof psk, "see this page");
     if (l->hotspot)
-        snprintf(text, sizeof text, "Join the goggles' Wi-Fi \"%s\"%s%s with the phone, then choose Pair in the tinkerglass app. "
-                 "Goggles: %s. BACK cancels.", l->ssid, *psk ? ", password " : "", psk, l->address);
+        snprintf(text, sizeof text, "Join this Wi-Fi with the phone, then choose Pair in the tinkerglass app.\n"
+                 "Wi-Fi: %s\n%s%s%sGoggles: %s\nBACK cancels.", l->ssid, *psk ? "Password: " : "", psk, *psk ? "\n" : "", l->address);
     else
-        snprintf(text, sizeof text, "Put the phone on the Wi-Fi \"%s\", then choose Pair in the tinkerglass app. Goggles: %s. "
-                 "BACK cancels.", l->ssid, l->address);
+        snprintf(text, sizeof text, "Put the phone on the same Wi-Fi, then choose Pair in the tinkerglass app.\n"
+                 "Wi-Fi: %s\nGoggles: %s\nBACK cancels.", l->ssid, l->address);
     tg_ui_message(ui, "Pair a phone", text);
+}
+
+/* Whether the phone that shows `digits` still waits for an answer. */
+static int still_asked(void *digits) {
+    char now[PAIR_DIGITS + 1], name[PAIR_NAME];
+    return pair_is_open() && pair_asked(now, name) && !strcmp(now, digits);
 }
 
 /* The window stays open while this shows. A phone that asks comes up as a question with its 6 digits, which
  * the wearer compares with the phone's: that comparison is what keeps someone in between out. 1 on exit. */
 static int pair_phone_page(tg_ui *ui, console_t *c) {
-    pair_phone all[TG_LIMIT_LINK_PHONES_MAX];
     int before = pair_phones(NULL);
     if (before < 0 || before >= TG_LIMIT_LINK_PHONES_MAX || pair_open() < 0) {
         c->note = before >= TG_LIMIT_LINK_PHONES_MAX ? "Too many phones: forget them first" : "Cannot pair now";
@@ -1434,18 +1439,21 @@ static int pair_phone_page(tg_ui *ui, console_t *c) {
         return 0;
     }
     net_link l, was;
-    int key = TG_UI_NONE, drawn = -1, asked = 0;
+    int key = TG_UI_NONE, drawn = -1;
+    char asked[PAIR_DIGITS + 1] = "", who[PAIR_NAME] = "";
     memset(&was, 0, sizeof was);
     while (key == TG_UI_NONE && pair_is_open()) {
         char digits[PAIR_DIGITS + 1], name[PAIR_NAME];
         if (pair_asked(digits, name)) {
             char text[PAIR_NAME + 64];
-            snprintf(text, sizeof text, "Pair only if \"%s\" shows %.3s %.3s.", name, digits, digits + 3);
-            int a = tg_ui_dialog(ui, "Pair this phone?", text, "Pair", "Don't pair", 0);
-            pair_answer(digits, a == 1);
-            asked = 1;
-            if (a < 0) { key = TG_UI_EXIT; break; }
-            for (int t = 0; t < 30 && pair_asked(digits, name); t++) tgc_sleep_ms(100);   /* core.link takes it */
+            /* the digits first: a long name is cut off at the dialog's third line */
+            snprintf(text, sizeof text, "Pair only if the phone shows %.3s %.3s.\nPhone: %s", digits, digits + 3, name);
+            int a = tg_ui_dialog_while(ui, "Pair this phone?", text, "Pair", "Don't pair", 0, still_asked, digits);
+            strcpy(asked, digits);
+            strcpy(who, name);
+            if (a != -2) pair_answer(digits, a == 1);
+            if (a == -1) { key = TG_UI_EXIT; break; }
+            for (int t = 0; t < 30 && still_asked(asked); t++) tgc_sleep_ms(100);   /* core.link takes it */
             drawn = -1;
             continue;
         }
@@ -1459,9 +1467,8 @@ static int pair_phone_page(tg_ui *ui, console_t *c) {
         key = tg_ui_key(ui, 300);
     }
     pair_close();
-    int n = pair_phones(all);
-    if (n > before) { snprintf(c->paired, sizeof c->paired, "Paired with %s", all[n - 1].name); c->note = c->paired; }
-    else if (key == TG_UI_NONE || asked) { c->note = "Not paired"; c->failed = 1; }
+    if (*asked && pair_done(asked)) { snprintf(c->paired, sizeof c->paired, "Paired with %s", who); c->note = c->paired; }
+    else if (key == TG_UI_NONE || *asked) { c->note = "Not paired"; c->failed = 1; }
     return key == TG_UI_EXIT;
 }
 

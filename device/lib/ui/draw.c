@@ -493,6 +493,8 @@ static void card_base(tg_ui *ui, int x, int y, int w, int h) {
     edge(ui, x, y, w, h, 40, 2, C_CARD_EDGE, 0);
 }
 
+static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out[3][160], int *n);
+
 void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     ui_state_message(ui, title, text);
     ui->nhits = 0;
@@ -504,7 +506,16 @@ void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     int bx = PANEL_X, by = 150;
     brand_mark(ui, bx, by + 4, 56);
     text_fit(ui, TG_FONT_TITLE, bx + 114, by - 2, title, PANEL_W - 114, C_TEXT);
-    if (text) text_fit(ui, TG_FONT_BODY, PANEL_X, by + 110, text, PANEL_W, C_MUTED);
+    /* each line of text by itself: wrap_lines gives at most three */
+    for (int y = by + 110; text && *text;) {
+        char line[400], lines[3][160];
+        int nl = 0, len = (int)strcspn(text, "\n");
+        snprintf(line, sizeof line, "%.*s", len, text);
+        wrap_lines(ui, TG_FONT_BODY, line, PANEL_W, lines, &nl);
+        for (int i = 0; i < nl; i++, y += 48) tg_ui_text(ui, TG_FONT_BODY, PANEL_X, y, lines[i], C_MUTED);
+        if (!nl) y += 48;
+        text += len + (text[len] == '\n');
+    }
 }
 
 /* A switch with its state in words: on the goggles' small, dim picture the knob's side alone is
@@ -1539,8 +1550,8 @@ static void modal_end(tg_ui *ui, int was) {
 
 /* The next key, the pointer turned into one: a choice sets *sel (clicked: OK), a click off the
  * card is Back. */
-static int modal_key(tg_ui *ui, int *sel) {
-    int k = tg_ui_key(ui, -1);
+static int modal_key(tg_ui *ui, int *sel, int timeout_ms) {
+    int k = tg_ui_key(ui, timeout_ms);
     if (k != TG_UI_POINT && k != TG_UI_CLICK) return k;
     tg_ui_target t = tg_ui_hit(ui);
     if (t.zone == TG_UI_ITEM) {
@@ -1551,6 +1562,11 @@ static int modal_key(tg_ui *ui, int *sel) {
 }
 
 int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger) {
+    return tg_ui_dialog_while(ui, title, text, ok, alt, danger, NULL, NULL);
+}
+
+int tg_ui_dialog_while(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger,
+                       int (*live)(void *ctx), void *ctx) {
     pb c = cbox(ui);
     int w = 720, h = 410, x = c.x + (c.w - w) / 2, y = c.y + (c.h - h) / 2;
     pb box = { x, y, w, h };
@@ -1594,14 +1610,18 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
         }
         ui_state_dialog(ui, title, text, ok, alt, danger, focus);
         tg_ui_present(ui);
-        int k = modal_key(ui, &focus);
+        int k, was = focus, lapsed = 0;
+        do {
+            k = modal_key(ui, &focus, live ? 300 : -1);
+            lapsed = live && k != TG_UI_EXIT && !live(ctx);
+        } while (k == TG_UI_NONE && focus == was && !lapsed);
         if (k == TG_UI_LEFT) focus = 0;
         if (k == TG_UI_RIGHT) focus = 1;
-        if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_EXIT) {
+        if (lapsed || k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_EXIT) {
             free(base);
             ui_state_modal_end(ui);
             modal_end(ui, pointer);
-            return k == TG_UI_EXIT ? -1 : k == TG_UI_OK && focus == 0;
+            return lapsed ? -2 : k == TG_UI_EXIT ? -1 : k == TG_UI_OK && focus == 0;
         }
     }
 }
@@ -1707,7 +1727,7 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
         hint_line(ui, x + pad, hint_y, w - 2 * pad, hint);
         ui_state_detail(ui, title, text, first, n);
         tg_ui_present(ui);
-        int k = modal_key(ui, &inside);
+        int k = modal_key(ui, &inside, -1);
         if (k == TG_UI_UP && first > 0) first--;
         if (k == TG_UI_DOWN && first + vis < n) first++;
         if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {
@@ -1765,7 +1785,7 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
         hint_line(ui, x + 22, y + h - 42, w - 44, "UP DOWN  choose   ·   OK  pick   ·   BACK");
         ui_state_dropdown(ui, title, options, n, current, sel);
         tg_ui_present(ui);
-        int k = modal_key(ui, &sel);
+        int k = modal_key(ui, &sel, -1);
         if (k == TG_UI_UP) sel = (sel - 1 + n) % n;
         else if (k == TG_UI_DOWN) sel = (sel + 1) % n;
         else if (k == TG_UI_OK || k == TG_UI_RIGHT || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {

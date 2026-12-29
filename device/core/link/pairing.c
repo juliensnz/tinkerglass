@@ -72,7 +72,8 @@ int pair_known(const uint8_t hash[PAIR_HASH], pair_phone *out) {
     return n < 0 ? -1 : 0;
 }
 
-/* Adding and forgetting take this lock, so a Forget cannot be undone by a pairing that read the file before. */
+/* Storing a phone, forgetting all and closing the window take this lock: once one of the last two returned,
+ * no yes given before it can store a phone. */
 static int lock_phones(void) {
     char p[TGC_PATH_MAX];
     int fd = open(run_file(p, sizeof p, TG_FILE_LINK_PHONES_LOCK), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
@@ -80,13 +81,20 @@ static int lock_phones(void) {
     return fd;
 }
 
-int pair_add(const uint8_t hash[PAIR_HASH], const char *name) {
+static void close_window(void) {
+    char p[TGC_PATH_MAX];
+    unlink(run_file(p, sizeof p, TG_FILE_LINK_PAIR));
+    pair_ask_clear();
+}
+
+int pair_commit(const uint8_t hash[PAIR_HASH], const char *name, const char digits[PAIR_DIGITS + 1]) {
     if (!pair_valid_name(name, strlen(name))) { errno = EINVAL; return -1; }
     int lk = lock_phones();
     if (lk < 0) return -1;
     pair_phone all[TG_LIMIT_LINK_PHONES_MAX];
-    int n = pair_phones(all), rc = -1, i = 0;
-    if (n < 0) goto out;
+    int n = 0, rc = -1, i = 0;
+    if (!pair_is_open() || pair_answered(digits) != 1) { errno = ECANCELED; goto out; }
+    if ((n = pair_phones(all)) < 0) goto out;
     while (i < n && memcmp(all[i].hash, hash, PAIR_HASH)) i++;
     if (i == n && n == TG_LIMIT_LINK_PHONES_MAX) { errno = ENOSPC; goto out; }
     if (i == n) n++;
@@ -99,6 +107,11 @@ int pair_add(const uint8_t hash[PAIR_HASH], const char *name) {
         len += (size_t)snprintf(b + len, sizeof b - len, " %s\n", all[k].name);
     }
     rc = tgc_write_atomic(data_file(p, sizeof p, TG_FILE_LINK_PHONES), b, len, 0600);
+    if (rc == 0) {                       /* one phone per opening */
+        snprintf(b, sizeof b, "%s\t%s\n", digits, name);
+        tgc_write_str(run_file(p, sizeof p, TG_FILE_LINK_PAIR_DONE), b);
+        close_window();
+    }
 out:;
     int e = errno;
     close(lk);
@@ -109,8 +122,11 @@ out:;
 int pair_forget_all(void) {
     int lk = lock_phones();
     if (lk < 0) return -1;
+    close_window();
     char p[TGC_PATH_MAX];
     int rc = unlink(data_file(p, sizeof p, TG_FILE_LINK_PHONES)) < 0 && errno != ENOENT ? -1 : 0;
+    *strrchr(p, '/') = 0;
+    if (rc == 0 && tgc_fsync_dir(p) < 0) rc = -1;
     close(lk);
     return rc;
 }
@@ -120,14 +136,15 @@ int pair_forget_all(void) {
 int pair_open(void) {
     char p[TGC_PATH_MAX], b[32];
     pair_ask_clear();
+    unlink(run_file(p, sizeof p, TG_FILE_LINK_PAIR_DONE));
     snprintf(b, sizeof b, "%lld\n", (long long)(tgc_mono_ms() + TG_LIMIT_LINK_PAIR_MS));
     return tgc_write_str(run_file(p, sizeof p, TG_FILE_LINK_PAIR), b);
 }
 
 void pair_close(void) {
-    char p[TGC_PATH_MAX];
-    unlink(run_file(p, sizeof p, TG_FILE_LINK_PAIR));
-    pair_ask_clear();
+    int lk = lock_phones();
+    close_window();
+    if (lk >= 0) close(lk);
 }
 
 /* The end is in this boot's monotonic time, so an earlier boot's file does not open anything. */
@@ -175,4 +192,10 @@ void pair_ask_clear(void) {
     char p[TGC_PATH_MAX];
     unlink(run_file(p, sizeof p, TG_FILE_LINK_PAIR_ASK));
     unlink(run_file(p, sizeof p, TG_FILE_LINK_PAIR_ANSWER));
+}
+
+int pair_done(const char digits[PAIR_DIGITS + 1]) {
+    char p[TGC_PATH_MAX], b[PAIR_DIGITS + PAIR_NAME + 4];
+    return tgc_read(run_file(p, sizeof p, TG_FILE_LINK_PAIR_DONE), b, sizeof b) > PAIR_DIGITS && b[PAIR_DIGITS] == '\t' &&
+           !memcmp(b, digits, PAIR_DIGITS);
 }

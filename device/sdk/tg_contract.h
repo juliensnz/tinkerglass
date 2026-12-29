@@ -5,9 +5,9 @@
 #define TG_NAME "tinkerglass"
 #define TG_PLATFORM "zv902"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 10
+#define TG_SDK_MINOR 11
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.10.0"
+#define TG_SDK_VERSION "1.11.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_MOD_PROXY "https://api.tinkerglass.org"
@@ -119,6 +119,7 @@
 #define TG_FILE_LINK_PAIR "link/pair"
 #define TG_FILE_LINK_PAIR_ASK "link/pair_ask"
 #define TG_FILE_LINK_PAIR_ANSWER "link/pair_answer"
+#define TG_FILE_LINK_PAIR_DONE "link/pair_done"
 #define TG_FILE_NETWORK_STATE "network.state"
 #define TG_FILE_APP_READY "ready"
 #define TG_FILE_STREAM_SOCKET "stream.sock"

@@ -972,17 +972,20 @@ int main(int argc, char **argv) {
         } else started |= 1 << (i + NALL);
     }
     /* phones: their connections come from net.c; an event thread each, as for an interface */
+    int phones = 1;
     for (int i = NIF; i < NALL; i++) {
         char name[16];
         snprintf(name, sizeof name, "phone %d", i - NIF);
         int ok = iface_init(&g_if[i], i, name) == 0;
+        phones &= ok;                            /* net.c hands out any slot, so all have to work */
         atomic_store(&g_if[i].done, 1);          /* no thread of its own: wake_and_wait skips it */
         if (!ok || pthread_create(&g_if[i].ev_thread, NULL, event_thread, &g_if[i]) != 0) {
             lg('E', "%s: no event thread", name);
             atomic_store(&g_if[i].ev_done, 1);
         } else started |= 1 << (i + NALL);
     }
-    net_start(&(net_server){ .serve = serve_phone, .log = lg });
+    if (phones) net_start(&(net_server){ .serve = serve_phone, .log = lg });
+    else lg('E', "no memory to serve phones");
     while (!g_term) tgc_sleep_ms(200);
     closing_all();
     net_stop();

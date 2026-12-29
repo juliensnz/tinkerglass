@@ -1,11 +1,13 @@
 // tg ui against the real console built for the host (rig.ts).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { device } from "../../../../host/core/src/contract.ts";
 import { checkUi, deviceTransport, parseUiState, planMove, predicateArgs, pressScript, runUiCommand, runUiScript, tokenize, UiDriver, UiError, type UiTransport } from "../../../../host/core/src/ui.ts";
+import { validateManifest } from "../../../../host/core/src/mod/manifest.ts";
+import { settingsText } from "../../../../host/core/src/plan.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 import { buildConsole, Rig, withRig as withRigIn } from "./rig.ts";
 
@@ -265,6 +267,41 @@ test("a key count past the expected one after our key is a key we did not press:
     { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
   assert.match(r.stdout, /^done 0 6$/m);
   assert.equal(readFileSync(join(dir, "sent"), "utf8").trim().split("\n").length, 1, "the second key did not go out");
+});
+
+test("pairing: the digits come first, a phone that gave up takes its question away, the result is core.link's", async () => {
+  await withRig(async (rig, d) => {
+    const network = validateManifest({ schema: 2, id: "network", name: "Network", version: "1", summary: "s", build: { preload: { src: ["n.c"] } },
+      config: { mode: { type: "enum", label: "Mode", default: "hotspot", options: ["hotspot", "join"], live: true } } });
+    writeFileSync(join(rig.root, "vendor/tinkerglass/v1/settings"), settingsText([{ manifest: network, files: [] }]));
+    for (const dir of ["run/link", "data/link"]) mkdirSync(join(rig.root, "data/tinkerglass", dir), { recursive: true });
+    const phones = join(rig.root, "data/tinkerglass/data/link/phones"), ask = rig.run("link/pair_ask"), name = "W".repeat(63);
+    writeFileSync(phones, `${"ab".repeat(32)} ${name}\n${"cd".repeat(32)} Another\n`);
+    await d.go("Mods/Network");
+    await d.select("Pair a phone");
+    await d.press(["OK"]);
+    await d.wait("view=message");
+    assert.ok(existsSync(rig.run("link/pair")), "the window is open");
+
+    writeFileSync(ask, `123456\t${name}\n`);
+    await d.wait("modal=dialog");
+    assert.match(d.state!.modal!.text, /^Pair only if the phone shows 123 456\./);
+    unlinkSync(ask);                          // core.link: the phone stopped waiting
+    await d.wait("nomodal");
+    assert.equal(existsSync(rig.run("link/pair_answer")), false, "nobody answered");
+
+    writeFileSync(ask, `234567\t${name}\n`);
+    await d.wait("modal=dialog");
+    await d.press(["OK"]);
+    assert.equal(readFileSync(rig.run("link/pair_answer"), "utf8"), "yes 234567\n");
+    // core.link stores a phone that was paired before: as many as there were, and not the last one
+    writeFileSync(rig.run("link/pair_done"), `234567\t${name}\n`);
+    unlinkSync(rig.run("link/pair"));
+    unlinkSync(ask);
+    await d.wait("view=pane");
+    assert.match(d.state!.note, /^Paired with W+/);
+    assert.equal(d.state!.noteFailed, false);
+  });
 });
 
 test("predicate arguments: one term each, or one argument with quoted values inside", () => {

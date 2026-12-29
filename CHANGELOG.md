@@ -76,6 +76,13 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
+### SDK 1.11.0
+
+- A program can `use` `libwebsockets` (HTTP and WebSocket server on BoringSSL). A mod that does needs a
+  tinkerglass with this SDK to install it.
+- `tg_ui_dialog_while` in [tg_ui.h](device/lib/ui/tg_ui.h): a question that closes by itself once it
+  lapsed. `tg_ui_message` wraps its text instead of cutting it off.
+
 ### SDK 1.10.0
 
 - `tg_ui_target_add` and `tg_ui_targets_clear` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer
@@ -102,6 +109,11 @@ Newest first.
   against its `platforms` and `sdk` without a host.
 - An install built with an older SDK of the same major still commits and rolls back; a newer SDK
   or another major is refused. A bundle's index names the bundle's SDK, not the host's.
+
+### core.settings 1.10.0
+
+- The Network mod's page has **Pair a phone** (the Wi-Fi to join, then the phone's 6 digits to
+  confirm) and **Forget all phones**.
 
 ### core.settings 1.9.0
 
@@ -332,11 +344,6 @@ Newest first.
   first start. Requests from web pages (an `Origin` header) are refused. Not validated on hardware.
 - The server is libwebsockets on BoringSSL: `tg dev build` downloads and compiles pinned releases for
   programs that `use` `libwebsockets`. They add about 2 MB.
-
-### core.settings 1.7.0
-
-- The Network mod's page has **Pair a phone** (the Wi-Fi to join, then the phone's 6 digits to
-  confirm) and **Forget all phones**.
 
 ### core.link 1.2.0
 
