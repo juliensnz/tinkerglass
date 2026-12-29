@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { linuxC } from "../../testing.ts";
+import { linuxCxx } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { MEM_B, buildHostLink, buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
@@ -26,7 +26,7 @@ import { readInstalledLocalMod, readInstalledModsFrom } from "../src/mod/install
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
 import { githubModSource } from "../src/mod/source.ts";
 
-const { after, before } = linuxC;
+const linux = linuxCxx(), { after, before } = linux;
 // Each test has goggles of its own and mostly waits on tgd's timers: run them side by side.
 const cases: [string, () => Promise<void>][] = [];
 let sealed = false;
@@ -746,7 +746,7 @@ test("install refuses when another mod or leftover shim is present", async () =>
   assert.ok(!existsSync(join(f.root, "vendor/tinkerglass")), "nothing installed on /vendor");
 });
 
-linuxC.describe("install", { concurrency: 8 }, () => {
-  for (const [name, fn] of cases) linuxC.test(name, fn);
+linux.describe("install", { concurrency: 8 }, () => {
+  for (const [name, fn] of cases) linux.test(name, fn);
 });
 sealed = true;

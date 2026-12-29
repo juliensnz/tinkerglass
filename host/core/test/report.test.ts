@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { linuxC } from "../../testing.ts";
+import { linuxCxx } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { collectReport } from "../src/report.ts";
@@ -14,7 +14,7 @@ import { connected } from "../src/selinux.ts";
 import { FakeGoggles } from "./fake.ts";
 import { killAll, tmpDir } from "../../leftovers.ts";
 
-const { after, before, test } = linuxC;
+const { after, before, test } = linuxCxx();
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = tmpDir("report-");

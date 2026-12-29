@@ -8,7 +8,7 @@
 | Android NDK r25+ | only to compile the code that runs on the goggles (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`; Windows: `%LOCALAPPDATA%\Android\Sdk\ndk\<version>`, where the zip from developer.android.com can simply be unpacked). Without it, `tg web`, `tg dev push --pr=<n>` and the commands that read the goggles (`tg status`, `config`, `network`, `logs`, `doctor`) use the bundle CI built (for the reads and `tg web`: of this commit, so it must be pushed with CI done; downloaded once per commit into `out/cache/ci`), or `--bundle=<zip>` |
 | adb (platform-tools) | talking to the goggles from the CLI |
 | gh | `--pr=<n>`; `tg web` and the reads without an NDK |
-| a C compiler on Linux, or Docker/Podman | the host tests of the C code (`tgd`, hub, link, core modules, bridge): `tg dev test` runs them natively on Linux with a C compiler, elsewhere in a container (`host/dev/Dockerfile`); without either they are reported as skipped |
+| a C and C++ compiler on Linux, or Docker/Podman | the host tests of the C code (`tgd`, hub, link, core modules, bridge): `tg dev test` runs them natively on Linux with both, elsewhere in a container (`host/dev/Dockerfile`); without either they are reported as skipped |
 
 `tg` is the CLI, in two forms. In a checkout, `pnpm tg <command>` runs this tree's copy (`bin/tg.js`, which runs the TypeScript with `tsx`).
 Everywhere else `npm i -g tinkerglass` installs the published package (or `npx tinkerglass <command>` runs it once); it needs only
@@ -432,7 +432,7 @@ The same calls drive the app's Remote panel (Developer mode).
 
 ## Tests
 
-`tg dev test` runs the platform's host tests (`pnpm test`). On Linux with a C compiler it
+`tg dev test` runs the platform's host tests (`pnpm test`). On Linux with a C and C++ compiler it
 runs them here; elsewhere in the container of `host/dev/Dockerfile` (Node, pnpm, gcc, git; Docker or
 Podman), which gets the checkout read-only and tests a copy, so nothing in the tree changes and
 this machine's `node_modules` never meet the container's (pnpm's store is a volume,
@@ -451,7 +451,8 @@ Desktop window is open: restart Docker Desktop (Troubleshoot → Restart, or qui
 
 `pnpm test` alone works on any OS: a test that compiles C for the host takes `test`, `before`
 and `after` from [host/testing.ts](../host/testing.ts) (`hostC`: a C compiler; `linuxC`: Linux and
-a C compiler, for device code using `SOCK_SEQPACKET`, `prctl`, `linux/input.h`, FIFOs), and is
+a C compiler, for device code using `SOCK_SEQPACKET`, `prctl`, `linux/input.h`, FIFOs;
+`linuxCxx()`: also a C++ compiler, for tests that build core.link with BoringSSL), and is
 reported as skipped, with the reason, where it can't run.
 
 `pnpm test` runs:

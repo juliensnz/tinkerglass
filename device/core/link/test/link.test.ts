@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync, utimesSync, chmodSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, statfsSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { linuxC } from "../../../../host/testing.ts";
+import { linuxCxx } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink, buildHostTgd, fakeMem, MEM_B } from "../../../runtime/tgd/test/hostbuild.ts";
 import { BootMode, ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, FrameReader, LinkError, PROTOCOL, PowerAction, SessionMode, Role, ServerMessage, Topic, UsbAction, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
@@ -20,7 +20,7 @@ import { killAll, tmpDir } from "../../../../host/leftovers.ts";
 import { fromLink, isHealthy } from "../../../../host/core/src/tgd.ts";
 import { device, firmware } from "../../../../host/core/src/contract.ts";
 
-const { after, before, describe, test } = linuxC;
+const { after, before, describe, test } = linuxCxx();
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const BIN = tmpDir("link-bin-");

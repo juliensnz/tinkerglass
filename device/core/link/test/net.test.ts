@@ -9,13 +9,13 @@ import { dirname, join, resolve } from "node:path";
 import { connect as tcp, type AddressInfo } from "node:net";
 import { connect, createServer, type TLSSocket } from "node:tls";
 import { fileURLToPath } from "node:url";
-import { linuxC } from "../../../../host/testing.ts";
+import { linuxCxx } from "../../../../host/testing.ts";
 import { buildHostLink, fakeMem, hostLws, MEM_B } from "../../../runtime/tgd/test/hostbuild.ts";
 import { ControlLink, Role } from "../../../../host/core/src/link.ts";
 import { killAll, tmpDir } from "../../../../host/leftovers.ts";
 import { identity, Phone, type Identity } from "./phone.ts";
 
-const { after, before, describe, test } = linuxC;
+const { after, before, describe, test } = linuxCxx();
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const BIN = tmpDir("link-net-bin-");
@@ -218,10 +218,9 @@ describe("core.link on the network", { timeout: 120000 }, () => {
       s.on("close", () => ok(got));
     });
     assert.doesNotMatch(plain, /HTTP/, "nothing without TLS");
-    await assert.rejects(async () => {               // no certificate: TLS 1.3 tells the phone only when it reads
-      const p = await Phone.open(g.port, { ...id, cert: "", key: "" }, "/link", "", { cert: undefined, key: undefined });
-      assert.equal(p.status, 0);
-    });
+    // no certificate: an HTTP answer of any kind would resolve (TLS 1.3 refuses only when the phone reads)
+    for (const version of ["TLSv1.2", "TLSv1.3"] as const)
+      await assert.rejects(Phone.open(g.port, id, "/link", "", { cert: undefined, key: undefined, minVersion: version, maxVersion: version }), version);
   });
 
   test("large messages both ways, and only so many phones at once", async () => {

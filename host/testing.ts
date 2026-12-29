@@ -9,6 +9,7 @@
 // `before`, `beforeEach` and `afterEach` don't run, and every test or suite is one skipped entry.
 import { execFileSync, spawnSync } from "node:child_process";
 import * as node from "node:test";
+import { haveCxx } from "./cli/src/cxx.ts";
 
 /** A C compiler for this machine (`cc`). */
 export const HAVE_CC = spawnSync("cc", ["--version"], { stdio: "ignore" }).status === 0;
@@ -43,3 +44,5 @@ function gate(ok: boolean, why: string): Gate {
 export const hostC = gate(HAVE_CC, "needs a C compiler (cc)");
 /** For tests of device code built for the host: need Linux and a C compiler. */
 export const linuxC = gate(HAVE_LINUX_CC, "needs Linux and a C compiler (cc)");
+/** For tests that build core.link, whose TLS library is C++. A function: looking costs a compile. */
+export const linuxCxx = () => gate(HAVE_LINUX_CC && haveCxx(), "needs Linux and a C and C++ compiler (cc)");

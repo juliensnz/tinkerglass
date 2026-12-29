@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildHostHub, buildHostLink, buildHostTgd, fakeClockTool, fakeEnv, fakeMem, makeFakeRoot, MEM_B } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { killAll, tmpDir } from "../../leftovers.ts";
-import { linuxC } from "../../testing.ts";
+import { linuxCxx } from "../../testing.ts";
 import { serverOf } from "../src/adblink.ts";
 import { backendOf } from "../src/backend.ts";
 import { setClock } from "../src/clock.ts";
@@ -18,7 +18,7 @@ import { validateManifest } from "../src/mod/manifest.ts";
 import { sessionView, watchTiming } from "../src/session.ts";
 import { FakeFlatGoggles } from "./fake.ts";
 
-const { test, before, after } = linuxC;
+const { test, before, after } = linuxCxx();
 const TMP = tmpDir("flat-tgd-"), TGD = join(TMP, "tgd"), LINK = join(TMP, "link"), HUB = join(TMP, "hub"), roots: string[] = [], fakes: FakeFlatGoggles[] = [];
 before(() => {
   const repo = resolve(fileURLToPath(import.meta.url), "../../../..");

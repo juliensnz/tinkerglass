@@ -1,11 +1,12 @@
 // tg dev test: the platform's host tests, natively where all of them can run here
-// (Linux with a C compiler), else in the container of host/dev/Dockerfile, which only provides
+// (Linux with a C and C++ compiler), else in the container of host/dev/Dockerfile, which only provides
 // the environment (Node, pnpm, gcc, git). Natively elsewhere, the tests that need Linux or a C compiler
 // are reported as skipped (host/testing.ts).
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Option } from "commander";
+import { haveCxx } from "./cxx.ts";
 import { act, dev, ROOT } from "./registry.ts";
 
 const IMAGE = "tinkerglass-dev";
@@ -17,8 +18,8 @@ const ok = (cmd: string, args: string[], timeout?: number) =>
 const run = (cmd: string, args: string[], shell = false) =>
   spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit", shell }).status ?? 1;
 
-/** Linux with a C compiler: every test runs natively. */
-export const nativeComplete = () => process.platform === "linux" && ok("cc", ["--version"]);
+/** Linux with a C and C++ compiler: every test runs natively. */
+export const nativeComplete = () => process.platform === "linux" && haveCxx();
 
 /** A container runtime whose engine answers (Docker Desktop can hang when its engine is stuck). */
 export function containerRuntime(): string | null {
@@ -70,7 +71,7 @@ function container(): number {
   return run(rt, ["run", "--rm", "--tmpfs", "/tmp:exec,mode=1777", "--volume", `${ROOT}:/src:ro`, "--volume", `${STORE}:/pnpm-store`, IMAGE, "sh", "-c", script]);
 }
 
-dev.command("test").description("every host test: natively on Linux with a C compiler, else in the container (host/dev/Dockerfile; docker or podman)")
+dev.command("test").description("every host test: natively on Linux with a C and C++ compiler, else in the container (host/dev/Dockerfile; docker or podman)")
   .addOption(new Option("--native", "run here regardless (what needs Linux or a C compiler is skipped)").conflicts("container"))
   .addOption(new Option("--container", "run in the container").conflicts("native"))
   .action(act<{ native?: boolean; container?: boolean }>(({ opts }) => {

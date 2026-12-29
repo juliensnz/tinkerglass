@@ -891,9 +891,9 @@ readingOptions(program.command("doctor").description("read-only check of this ma
     add("adb", adbAvailable(), adbAvailable() ? "found" : "Android platform-tools: https://developer.android.com/tools/releases/platform-tools");
     add("ndk", !!findNdk(), findNdk() ?? ndkMissing());
     add("gh", has("gh"), has("gh") ? "found" : "only for --pr, tg web without an NDK in a checkout: https://cli.github.com");
-    // the host tests: all of them natively on Linux with a C compiler, else in a container
+    // the host tests: all of them natively on Linux with a C and C++ compiler, else in a container
     const native = nativeComplete(), rt = native ? null : containerRuntime();
-    add("tests", native || !!rt, native ? "Linux with a C compiler: tg dev test runs every test here"
+    add("tests", native || !!rt, native ? "Linux with a C and C++ compiler: tg dev test runs every test here"
       : rt ? `${rt}: tg dev test runs them in host/dev/Dockerfile's container`
       : `only for tg dev test: ${noRuntimeReason()} (until then, what needs Linux and a C compiler is skipped)`);
     if (process.platform === "win32") {
