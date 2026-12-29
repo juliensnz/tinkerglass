@@ -7,6 +7,7 @@ import { availableParallelism } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { allSettledOrThrow } from "./objcache.ts";
 
 export interface Toolchain { cc: string; ar: string; args: string[] }
 /** What a program needs: include directories, and archives in link order. */
@@ -119,7 +120,7 @@ async function make(name: string, cache: string, tc: Toolchain, log: (s: string)
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(availableParallelism(), jobs.length) }, worker));
+  await allSettledOrThrow(Array.from({ length: Math.min(availableParallelism(), jobs.length) }, worker));
   // relative names: the whole list has to fit a Windows command line
   execFileSync(tc.ar, ["rcs", "lib.a", ...jobs.map((j) => j.object)], { cwd: objs });
   renameSync(join(objs, "lib.a"), archive);
