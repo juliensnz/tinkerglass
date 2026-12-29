@@ -741,11 +741,15 @@ static void draw_head(tg_ui *ui, const tg_ui_screen *s, pb c, int px, int pw) {
     int y = c.y + PAD, tend = px + pw;
     int inset = STYLE(title_from) >> 24 ? 16 : 0;
     if (s->head.note && *s->head.note) {
-        int nw = tg_ui_text_width(ui, TG_FONT_STRONG, s->head.note) + 44, nh = 60;
+        /* what the title leaves free, or half the width */
+        int nw = tg_ui_text_width(ui, TG_FONT_STRONG, s->head.note) + 44, nh = 60, max = pw / 2;
+        int spare = pw - (s->head.title ? tg_ui_text_width(ui, TG_FONT_TITLE, s->head.title) : 0) - 2 * inset - 22;
+        if (spare > max) max = spare;
+        if (nw > max) nw = max;
         int nx = tend - nw, ny = y + 34 + (74 - nh) / 2;
         tg_ui_rect(ui, nx, ny, nw, nh, nh / 2, s->head.note_failed ? C_FAIL : C_ACCENT);
-        tg_ui_text(ui, TG_FONT_STRONG, nx + 22, ny + (nh - 48) / 2 + 2, s->head.note,
-                   s->head.note_failed ? ORIGINAL.color[TG_PAL_ACCENT_INK] : C_ACCENT_INK);
+        text_fit(ui, TG_FONT_STRONG, nx + 22, ny + (nh - 48) / 2 + 2, s->head.note, nw - 44,
+                 s->head.note_failed ? ORIGINAL.color[TG_PAL_ACCENT_INK] : C_ACCENT_INK);
         tend = nx - 22;
     }
     if (s->head.status && *s->head.status) {

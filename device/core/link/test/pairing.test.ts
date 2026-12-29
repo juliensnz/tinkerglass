@@ -40,6 +40,15 @@ test("a yes given before Forget, before the window closed or for other digits st
   assert.deepEqual(steps(r, "open ask other commit phones").slice(-2), ["commit -1 canceled", "phones 0"]);
 });
 
+test("a phone is stored only together with the result the page reads", () => {
+  const r = root(), done = join(r, "data/tinkerglass/run/link/pair_done"), phones = join(r, "data/tinkerglass/data/link/phones");
+  mkdirSync(done);                            // cannot be replaced by a file
+  assert.deepEqual(steps(r, "open ask yes commit done phones").slice(-3), ["commit -1", "done 0", "phones 0"]);
+  rmSync(done, { recursive: true });
+  rmSync(dirname(phones), { recursive: true });
+  assert.deepEqual(steps(r, "open ask yes commit done phones").slice(-3), ["commit -1", "done 0", "phones 0"]);
+});
+
 test("Forget reports a removal that may not survive a power loss as failed", () => {
   const r = root();
   steps(r, "open ask yes commit");

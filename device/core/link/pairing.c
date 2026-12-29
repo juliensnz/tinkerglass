@@ -106,12 +106,13 @@ int pair_commit(const uint8_t hash[PAIR_HASH], const char *name, const char digi
         for (int j = 0; j < PAIR_HASH; j++) len += (size_t)snprintf(b + len, sizeof b - len, "%02x", all[k].hash[j]);
         len += (size_t)snprintf(b + len, sizeof b - len, " %s\n", all[k].name);
     }
+    /* the result first, so that no phone is stored that the page calls not paired */
+    char done[TGC_PATH_MAX], result[PAIR_DIGITS + PAIR_NAME + 4];
+    snprintf(result, sizeof result, "%s\t%s\n", digits, name);
+    if (tgc_write_str(run_file(done, sizeof done, TG_FILE_LINK_PAIR_DONE), result) < 0) goto out;
     rc = tgc_write_atomic(data_file(p, sizeof p, TG_FILE_LINK_PHONES), b, len, 0600);
-    if (rc == 0) {                       /* one phone per opening */
-        snprintf(b, sizeof b, "%s\t%s\n", digits, name);
-        tgc_write_str(run_file(p, sizeof p, TG_FILE_LINK_PAIR_DONE), b);
-        close_window();
-    }
+    if (rc == 0) close_window();         /* one phone per opening */
+    else { int why = errno; unlink(done); errno = why; }
 out:;
     int e = errno;
     close(lk);
