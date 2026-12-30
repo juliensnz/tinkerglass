@@ -3,7 +3,7 @@
   import Icon from "#web/components/Icon.svelte";
   import { modMaturity, type Manifest } from "#core/mod/manifest.ts";
   import { DISCORD_URL, REPO_URL, RUN_URL, SOURCE, VERSION } from "#web/site.ts";
-  import firmware from "../../../../contract/firmware.json";
+  import { device, firmware } from "#core/contract.ts";
   import osdFonts from "../../../../mods/osd_fonts/screenshots/goggles-dji-atkinson-inav.png?url";
   import contours from "../../../../mods/background/assets/contours.jpg?url";
   import settings from "../../../../docs/images/settings-on-goggles.png?url";
@@ -30,10 +30,10 @@
   });
 
   const safety: { title: string; text: string }[] = [
-    { title: "Never touches the system.", text: "Its own files next to DJI's software, none of DJI's changed." },
-    { title: "Falls back by itself.", text: "If a mod crashes, the goggles return to their normal menu and the app tells you which mod it was." },
-    { title: "You decide what stays.", text: "Mods run until you power off. Starting them at power-on is a separate switch, and it turns itself off when something looks wrong." },
-    { title: "Removable in one click.", text: "Uninstall puts the goggles back as they were. Your settings can be kept for later." },
+    { title: "What changes.", text: "On Goggles 3, automatic start uses two files in DJI's cache. Starting the control server over ADB or running mods at power-on puts SELinux in permissive mode until restart." },
+    { title: "Back to the stock menu.", text: `The normal menu returns if the startup health check fails or the interface crashes ${device.limits.crash_max} times within ${device.limits.crash_window_s} seconds.` },
+    { title: "Automatic start is optional.", text: `It pauses if ${device.limits.boot_attempts_max} starts in a row fail to reach the first successful health check. Later crashes don't count toward that limit.` },
+    { title: "Remove mods anytime.", text: "Uninstall removes tinkerglass and lets you keep your settings for later." },
   ];
   // host/desktop/build.mjs names the files; a development build's are artifacts of its CI run
   const release = `${REPO_URL}/releases/latest`;
@@ -130,9 +130,9 @@
   <div class="stack">
     <h2>Write your own mod</h2>
     <ol class="steps">
-      <li><b>Start from the template.</b> <span class="muted">Copy <code>mods/template</code> to <code>mods/my_mod</code>. Set <code>id</code> to <code>my_mod</code> in <code>mod.json</code> and change <code>TG_MOD("template")</code> to <code>TG_MOD("my_mod")</code> in <code>template.c</code>.</span></li>
+      <li><b>Start from the template.</b> <span class="muted">Copy <code>mods/template</code> to <code>mods-external/my_mod</code>. Set <code>id</code> to <code>my_mod</code> in <code>mod.json</code> and change <code>TG_MOD("template")</code> to <code>TG_MOD("my_mod")</code> in <code>template.c</code>.</span></li>
       <li><b>Add screenshots.</b> <span class="muted">Save pictures from the goggles in <code>screenshots/</code> and list their relative paths in the <code>images</code> array in <code>mod.json</code>.</span></li>
-      <li><b>Try it on your goggles.</b> <span class="muted"><code>pnpm tg dev build --only=my_mod</code>, then <code>pnpm tg dev push --experimental --no-boot-start my_mod</code> (the template starts as alpha). A restart undoes it.</span></li>
+      <li><b>Try it on your goggles.</b> <span class="muted"><code>pnpm tg dev build --only=my_mod</code>, then <code>pnpm tg dev push --experimental --no-boot-start my_mod</code>. Review the changes and confirm at the prompt. A restart brings back the stock menu. Automatic start stays off until you turn it back on.</span></li>
       <li><b>Share it.</b> <span class="muted">Open a pull request, or tell us about it on Discord.</span></li>
     </ol>
     <a class="more" href="{REPO_URL}/blob/main/docs/mods.md">Writing a mod: docs/mods.md →</a>
