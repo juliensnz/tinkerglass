@@ -727,8 +727,13 @@ since a page can neither pin a certificate nor read the TLS session's secret.
   every request a USB client gets. It ends when either side ends it, the link goes, or the phone was
   forgotten (looked at every second); **Forget all phones** removes them all.
 
-Nothing announces the goggles on the network: the pairing page shows the address, the one of the
-Network mod's link. The iPhone app's own test (`RealLinkTests` in its repository) runs the exchange on Apple's TLS.
+While the TLS listener is open, core.link advertises `_tinkerglass._tcp.local.` over Bonjour on the
+Network mod's interface. The SRV record gives the listener port. TXT carries `txtvers=1` and
+`id=<16 lowercase hex digits>`, a random identifier saved in `state/link.id`. Anyone on that network
+can read or imitate the announcement. The app authenticates the goggles through TLS and pairing.
+If multicast is unavailable, the pairing page shows the address for manual entry.
+
+The iPhone app's own test (`RealLinkTests` in its repository) runs the exchange on Apple's TLS.
 
 ### Changes: requests that run tgd
 

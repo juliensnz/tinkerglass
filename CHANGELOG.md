@@ -341,7 +341,9 @@ Newest first.
   events and streams as over USB. Pairing shows 6 digits on both sides, from the TLS session and a
   committed nonce of each side, and the wearer confirms them on the goggles; the phone's
   certificate is pinned (`data/link/phones`), and the goggles' own self-signed one is made at the
-  first start. Requests from web pages (an `Origin` header) are refused. Not validated on hardware.
+  first start. Requests from web pages (an `Origin` header) are refused.
+- Phones can find the listener over Bonjour while it is available. The pairing page still shows
+  the address for networks that block multicast.
 - The server is libwebsockets on BoringSSL: `tg dev build` downloads and compiles pinned releases for
   programs that `use` `libwebsockets`. They add about 2 MB.
 

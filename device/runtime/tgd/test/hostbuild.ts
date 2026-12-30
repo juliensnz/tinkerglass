@@ -66,7 +66,7 @@ export function buildHostHub(repo: string, out: string, platform?: string): void
 }
 
 /** core.link's own sources (its mod.json lists the same) */
-const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c", "net.c", "netcert.c", "netstate.c", "pairing.c"];
+const LINK_SRC = ["link.c", "conn.c", "streams.c", "shell.c", "changes.c", "events.c", "net.c", "mdns.c", "netcert.c", "netstate.c", "pairing.c"];
 
 /** libwebsockets and BoringSSL for the host (host/cli/src/sdklib.ts, async) from these synchronous builds: once per cache. */
 export function hostLws(repo: string): SdkLib {

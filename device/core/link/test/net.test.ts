@@ -2,6 +2,9 @@
 // (phone.ts) on the loopback, with the Network mod's state file naming a live holder and the test
 // playing core.settings (it opens the pairing window and answers, as the wearer would).
 // Run: pnpm test (or tsx --test device/core/link/test/net.test.ts); Linux and a C compiler.
+import { createSocket } from "node:dgram";
+import { device } from "../../../../host/core/src/contract.ts";
+import { T, TOP, a, decode, encode, srv, txt, wire, type Packet } from "./dns.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -111,6 +114,52 @@ async function pairPhone(g: Goggles, id: Identity, name = "Test phone"): Promise
 }
 
 describe("core.link on the network", { timeout: 120000 }, () => {
+  test("Bonjour publishes the active TLS endpoint and withdraws it on forget or link loss", async () => {
+    const g = await goggles(), host = "127.0.0.1", { group, port } = device.mdns;
+    const sock = createSocket({ type: "udp4", reuseAddr: true });
+    const got: Packet[] = [];
+    sock.on("message", (b, from) => {
+      if (from.address === host && from.port === port && (b.readUInt16BE(2) & 0x8000)) got.push(decode(b));
+    });
+    try {
+      await new Promise<void>((ok, fail) => { sock.once("error", fail); sock.bind(port, ok); });
+      sock.addMembership(group, host);
+      sock.setMulticastInterface(host);
+      openWindow(g);
+      const announcements = () => got.filter(p => p.answers.length === 4 && p.answers[0].ttl > 0);
+      const goodbye = () => got.some(p => p.answers.length === 4 && p.answers.every(r => !r.ttl));
+      await until(() => announcements().length === 2, 7000, "two announcements");
+      const id = readFileSync(join(g.dir, "data/tinkerglass/state/link.id"), "utf8").trim();
+      assert.match(id, /^[0-9a-f]{16}$/);
+      const service = ["_tinkerglass", "_tcp", "local"], instance = ["tinkerglass " + id.slice(0, 4), ...service];
+      const name = ["tinkerglass-" + id.slice(0, 4), "local"];
+      const records = [
+        { name: service, type: T.PTR, cls: 1, ttl: 4500, data: wire(instance) },
+        { name: instance, type: T.SRV, cls: 1 | TOP, ttl: 120, data: srv(g.port, name) },
+        { name: instance, type: T.TXT, cls: 1 | TOP, ttl: 4500, data: txt("txtvers=1", "id=" + id) },
+        { name, type: T.A, cls: 1 | TOP, ttl: 120, data: a(host) },
+      ];
+      assert.deepEqual(announcements()[0].answers, records);
+      got.length = 0;
+      sock.send(encode({ questions: [{ name: service, type: T.PTR }] }), port, group);
+      await until(() => got.length > 0, 5000, "browse reply");
+      assert.deepEqual([...got[0].answers, ...got[0].additional], records);
+      await pairPhone(g, newPhone());
+      assert.equal(goodbye(), false);
+      unlinkSync(join(g.data, "link/phones"));
+      await until(goodbye, 5000, "withdrawal after forgetting phones");
+      got.length = 0;
+      openWindow(g);
+      await until(() => announcements().length > 0, 5000, "reopening");
+      assert.deepEqual(announcements()[0].answers, records);
+      linkDown(g);
+      await until(goodbye, 5000, "withdrawal on link loss");
+    } finally {
+      sock.close();
+      g.link.kill();
+    }
+  });
+
   test("listens only while the Network link is up and a phone has a use for it", async () => {
     const g = await goggles({ up: false });
     await sleep(1200);

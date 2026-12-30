@@ -34,6 +34,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "mdns.h"
 #include "netcert.h"
 #include "netstate.h"
 #include "pairing.h"
@@ -457,6 +458,20 @@ static in_addr_t wanted(void) {
     return net_link_read(&l) && (pair_phones(NULL) != 0 || pair_is_open()) ? l.addr.s_addr : INADDR_ANY;
 }
 
+static lws_sorted_usec_list_t g_bonjour;
+
+static void bonjour(lws_sorted_usec_list_t *timer) {
+    mdns_run();
+    /* Bound work on the TLS thread even on a busy multicast network. */
+    int delay = mdns_wait_ms(100);
+    if (delay >= 0) lws_sul_schedule(g_ctx, 0, timer, bonjour, delay ? delay * LWS_US_PER_MS : 1);
+}
+
+static void stop_bonjour(void) {
+    lws_sul_cancel(&g_bonjour);
+    mdns_stop();
+}
+
 static void listen_on(struct lws_context *ctx, in_addr_t want) {
     static char address[INET_ADDRSTRLEN];            /* the vhost keeps the pointer */
     struct lws_context_creation_info i = {
@@ -470,7 +485,13 @@ static void listen_on(struct lws_context *ctx, in_addr_t want) {
     inet_ntop(AF_INET, &want, address, sizeof address);
     g_on = want;
     g_vhost = lws_create_vhost(ctx, &i);
-    if (g_vhost) { g_said = 0; g_srv.log('I', "network: listening on %s:%d", address, port()); return; }
+    if (g_vhost) {
+        g_said = 0;
+        g_srv.log('I', "network: listening on %s:%d", address, port());
+        mdns_start((struct in_addr){ .s_addr = want }, port(), g_srv.log);
+        bonjour(&g_bonjour);
+        return;
+    }
     g_on = INADDR_ANY;
     if (!g_said++) g_srv.log('W', "network: cannot listen on %s:%d", address, port());
 }
@@ -479,6 +500,7 @@ static void tick(lws_sorted_usec_list_t *t) {
     struct lws_context *ctx = g_ctx;
     in_addr_t want = wanted();
     if (g_vhost && want != g_on) {
+        stop_bonjour();
         lws_vhost_destroy(g_vhost);      /* and its connections */
         g_vhost = NULL;
         g_on = INADDR_ANY;
@@ -529,6 +551,7 @@ static void *listen_thread(void *arg) {
         pthread_mutex_lock(&g_ctx_lock);
         g_ctx = NULL;
         pthread_mutex_unlock(&g_ctx_lock);
+        stop_bonjour();
         lws_context_destroy(ctx);
     }
     atomic_store(&g_running, 0);
