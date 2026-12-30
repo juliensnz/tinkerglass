@@ -298,7 +298,7 @@ test("pairing: the digits come first, a phone that gave up takes its question aw
       assert.equal(readFileSync(rig.run("link/pair_answer"), "utf8"), `yes ${digits}\n`);
       writeFileSync(rig.run("link/pair_done"), `${digits}\t${hash}\n`);
       unlinkSync(rig.run("link/pair"));
-      unlinkSync(ask);
+      rmSync(ask, { force: true });           // the console may have closed the window, and removed it, already
       await d.wait("view=pane");
     };
     // a phone that was paired before: as many as there were, and not the last one
