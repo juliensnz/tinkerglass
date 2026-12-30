@@ -11,7 +11,9 @@
  *     them (grabbed where allowed, else filtered by core.display);
  *     tg_ui_key() returns them by name (the joystick's mirrored codes are
  *     handled through the contract's key map);
- *   - screenshots: `tg dev snap` gets the canvas while the app is in front.
+ *   - screenshots: tg_ui_key() answers `tg dev snap --ui` with the canvas or
+ *     the last frame shown by tg_ui_frame_show(). Keep polling even if the
+ *     app needs no buttons, or screenshot requests time out.
  *
  * It runs outside dji_glasses: a crash ends the app, not the stock UI. Colors
  * are 0xAARRGGBB. Host builds (-DTG_HOST) render into files instead (tests).

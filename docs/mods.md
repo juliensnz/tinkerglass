@@ -691,6 +691,9 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   A full-screen app with a picture that moves (a game, a view) fills the display's own frame instead of
   the canvas: `tg_ui_frame_get()` gives a free one (NV12, 1920x1080), `tg_ui_frame_show()` shows it. The
   canvas is then only the app's place to draw text, which it lays over its picture itself.
+  Keep calling `tg_ui_key()` in the render loop, even if the app needs no buttons. It handles
+  screenshot requests from `tg dev snap --ui` and Web Remote. Without polling, those requests
+  time out.
   A theme can change shapes too: `tg_ui_set_style()` takes a `tg_style` (corner radii, bevelled
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
   card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have

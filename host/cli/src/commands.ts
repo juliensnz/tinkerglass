@@ -65,7 +65,7 @@ interface SnapOpts { scale?: number; ui?: boolean; alpha?: boolean }
 /** Options of a command that takes a picture. */
 const snapOptions = (c: Command): Command => c
   .addOption(new Option("--scale <n>", "picture size divisor").argParser(oneOf(device.limits.screencap_scales)))
-  .option("--ui", "only what the UI or the app in front draws (needs a session) instead of what the panel shows")
+  .option("--ui", "capture only the UI or foreground app. Requires a session. Full-screen apps must poll tg_ui_key()")
   .option("--alpha", "with --ui: keep the canvas's transparency (a picture the app fills itself has none)");
 /** Progress lines, each with the seconds since the command started (where the time goes). */
 const T0 = Date.now();
