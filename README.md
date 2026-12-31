@@ -51,7 +51,7 @@ are never modified, and one click puts the goggles back the way they were.
 Mods are small add-ons that extend the goggles with new features, such as screen streaming, custom sounds or analog video, and appear in the goggles' own menu.
 
 - **[`tinkerglass-mod` topic](https://github.com/topics/tinkerglass-mod):** mods on GitHub. Tag your repository with it to be found.
-- **[`mods/`](mods/):** mods whose sources live in this repository. See [Writing a mod](docs/mods.md).
+- **Mod repositories:** each mod lives in its own repository (e.g. `tinkerglass-org/tinkerglass-mod-<id>`). See [Writing a mod](docs/mods.md).
 
 In every build, select the mods you want before installing: only the selected mods are
 installed, and the preselection may not include everything you need (analog video, for
@@ -66,12 +66,11 @@ Install trusted mods from the catalog in the web app: connect the goggles, selec
 In the web app, to install a mod from a repository URL, turn on Developer mode and then
 **Show and install untrusted mods** (this page session only); that setting is also needed for
 untrusted mods and ZIP files that are not installed yet (installed mods stay and update without it). On freshly connected goggles the app opens the install screen,
-which has no Developer settings, and **Cancel** is missing until something is installed.
-Install a first selection, which always includes the core; then open **More** in the
-Overview, turn on **Developer mode**, tick **Show and install untrusted mods**, and return
-with **Mods** → **Add or remove mods**.
+which has no Developer settings. Install a first selection, which always includes the core; then
+open **More** in **My goggles**, turn on **Developer mode**, tick **Show and install untrusted mods**,
+and go to **Mods**.
 
-A checkout in `mods-external/` shows up in the catalogue of a local `tg web`, or install it
+A checkout in `mods/` shows up in the catalogue of a local `tg web`, or install it
 with `tg dev push`. Start at power-on stays as it is; `--no-boot-start` turns it off first. See [Local mod checkouts](docs/dev.md#local-mod-checkouts).
 
 A mod is trusted when a verified attestation shows it was built in the `tinkerglass-org`

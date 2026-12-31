@@ -25,6 +25,7 @@ import { LinkGoggles, dataPath } from "#core/goggles.ts";
 import type { UsbHolders } from "#core/desktop.ts";
 import { CommitUnconfirmed, InterfaceBusy, OutdatedGoggles, Role, Topic, connectLink, hasLink, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
+import { setSwitch } from "#core/network-state.ts";
 import { flatInstallWarning, installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
   localBuildReleases, localPlatformBundle, planMarketplace,
@@ -39,6 +40,7 @@ import { enableAdb, NoDeviceChosenError, UnknownDeviceError, UsbClaimError, UsbH
 import { setClock, type ClockReading } from "#core/clock.ts";
 import { readUnitPolicy } from "#core/permissive.ts";
 import { connection } from "./connection.svelte.ts";
+import { draft } from "./mod-draft.svelte.ts";
 import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts";
 import { LiveBundleLoader, type LiveBundleState } from "./live-bundle.ts";
 import { linkCanTakeOver } from "./transport.ts";
@@ -130,6 +132,8 @@ class App {
    *  (the pill keeps its width, so nothing moves) */
   savedFor = $state<string | null>(null);
   private savedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** An operation runs that the Mods page would get in the way of; a short save of a setting does not count. */
+  get occupied() { return !!this.op || (!!this.busy && this.busy !== "Saving"); }
   /** progress of the operation that is running (install, update, restart, save) */
   progress = $state<Timeline | null>(null);
   /** what that operation is, for the progress view */
@@ -1019,10 +1023,13 @@ class App {
 
   /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up. */
   private marketplaceAdb = false;
+  /** the way back to the link after the page was left: who comes back meanwhile waits for it */
+  private releasing: Promise<void> | undefined;
 
   /** The marketplace reads the installed set and prepares plans through `g`. Right after an install
    *  the control link is still being re-opened and there is none; use ADB until it is back. */
   async ensureGoggles(): Promise<void> {
+    await this.releasing?.catch(() => {});
     if (this.g || this.link || this.busy || !this.usb || this.disconnected || this.lost) return;
     if (this.dev) { await this.overAdb(this.dev); return; }
     const d = await this.connectAdb();
@@ -1038,7 +1045,7 @@ class App {
     if (!this.marketplaceAdb) return;
     this.marketplaceAdb = false;
     if (this.busy || !this.usb || !this.dev || this.link) return;
-    await this.backToLink(false);
+    await (this.releasing = this.backToLink(false));
   }
 
   async installedSnapshot(): Promise<InstalledMods | null> {
@@ -1173,7 +1180,7 @@ class App {
         const selected = confirmed.prepared.plan.mods.filter((mod) => !isCore(mod.manifest.id)).map((mod) => mod.manifest.id);
         if (JSON.stringify(mods) !== JSON.stringify(selected)) throw new Error("selection changed; review the changes again");
       } else if (snapshot?.mods.length) {
-        throw new Error("installed mods require a review of the changes; open Add or remove mods");
+        throw new Error("installed mods require a review of the changes; open Mods");
       }
       const bundle = confirmed?.prepared.bundle ?? await this.loadBundle();
       this.op = {
@@ -1186,6 +1193,7 @@ class App {
       this.finalCheck = false;
       this.bootOffRequested = false;
       this.screen = "working";
+      draft.drop();   // declined or refused before this point, the changes stay
       const s = this.session();
       let g = g0;
       try {
@@ -1279,6 +1287,11 @@ class App {
     if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart tinkerglass (under More)");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
   }).then((ok) => { if (ok) this.flashSaved(mod); });
+
+  /** Turn one of core.network's switches (the link, mDNS) on or off, as a tap on its entry in the goggles' menu does. */
+  setNetworkSwitch = (entry: string, on: boolean) => this.guard(on ? "Switching on" : "Switching off", async () => {
+    await setSwitch(this.g!, entry, on);
+  });
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */
   setData = (mod: string, file: string, data: Uint8Array) => this.guard("Uploading", async () => {
@@ -1416,6 +1429,7 @@ class App {
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
     this.disconnected = true;
+    draft.drop();
     this.deviceQuestion?.answer(false);   // as "Stop here": the connect waiting on it ends
     this.linkBusy = null;
     clearInterval(this.healthTimer);

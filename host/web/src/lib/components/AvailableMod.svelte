@@ -12,7 +12,7 @@
   import ImageCarousel from "./ImageCarousel.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, places = 1, yanked, local = false, on = false, outcome, note, disabled = false, locked = false, onselect, detailHref, ondetails, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
+  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, repositories = [], repository = "", onrepository, stars = null, downloads = null, attestations = null, trust, origin, replaces, places = 1, yanked, local = false, on = false, outcome, note, disabled = false, locked = false, builtIn = false, onselect, onopen, detailHref, ondetails, children, platforms = [], platform = "", onplatform, platformBadges = false, images }: {
     /** screenshot URLs: a catalogue card, with a picture on top */
     images?: string[];
     platforms?: VersionOption[];
@@ -51,8 +51,12 @@
     disabled?: boolean;
     /** the switch alone cannot be used */
     locked?: boolean;
+    /** part of tinkerglass now: there is nothing to choose */
+    builtIn?: boolean;
     /** a card of the installer, with a switch */
     onselect?: () => void;
+    /** shows the installed mod's page */
+    onopen?: () => void;
     detailHref?: string;
     /** a plain click on the name shows the details in a dialog; a new tab or window opens `detailHref` */
     ondetails?: () => void;
@@ -87,7 +91,7 @@
       {#if origin}<p class="origin" class:untrusted={!!trust && !isTrusted(trust)}>from {#if source}<a href={source.url} title={source.url}
         target="_blank" rel="noopener noreferrer">{origin}</a>{:else}<strong>{origin}</strong>{/if}</p>{/if}
     </div>
-    {#if onselect}
+    {#if onselect && !builtIn}
       <label class="switch">
         <input type="checkbox" role="switch" name="on" checked={on} disabled={disabled || locked}
           onchange={(event) => { const box = event.currentTarget; onselect(); void tick().then(() => { box.checked = on; }); }}
@@ -102,6 +106,7 @@
     {#if version && !onselect}<div class="facts"><span class="fact">v{version}</span></div>{/if}
   {/if}
 
+  {#if builtIn}<p class="note-line">Part of tinkerglass: nothing to install</p>{/if}
   {#if note}
     <p class="note-line" id="{uid}-note">{note.text}{#if note.label}
       <button type="button" class="link" {disabled} aria-label={`${note.label}: ${name}`} onclick={note.action}>{note.label}</button>{/if}</p>
@@ -124,6 +129,8 @@
     <ModFacts {manifest} {source} {tag} {stars} {downloads} {attestations} {trust} {local} platforms={platformBadges} plain={!!onselect} />
     </div>
   {/if}
+
+  {#if onopen}<div class="open"><button type="button" aria-label="Open {name} in My goggles" onclick={onopen}>Open <Icon name="arrow" size={16} /></button></div>{/if}
 
   {@render children?.()}
   </div>
@@ -148,6 +155,8 @@
   .body { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 20px; }
   .pictured .body { gap: 10px; padding: 14px 16px 16px; }
   .chosen .body { gap: 8px; }
+  .open { padding-top: 6px; }
+  .open button { padding: 0 14px; }
   .top { display: flex; align-items: flex-start; gap: 12px; }
   .mod-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px;
     color: var(--accent); background: var(--accent-soft); }
